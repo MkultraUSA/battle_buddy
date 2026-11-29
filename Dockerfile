@@ -50,5 +50,6 @@ EXPOSE 9001
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:9001/public || exit 1
 
-# Default command — overridden in production by systemd
-CMD ["gunicorn", "-b", "0.0.0.0:9001", "--workers", "2", "--timeout", "120", "modules.web:app"]
+# Default command — same entrypoint as production (audio_receiver serves the
+# Flask app with threaded=True on :9001; there is no modules.web module).
+CMD ["python", "audio_receiver.py", "--port", "9001"]

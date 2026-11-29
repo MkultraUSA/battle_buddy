@@ -1,0 +1,42 @@
+# Builds and publishes the Battle Buddy container image to GHCR on every
+# merge to main. Tags: latest + full commit sha (lowercase repo path).
+name: docker-publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ghcr.io/mkultrausa/battle_buddy:latest
+            ghcr.io/mkultrausa/battle_buddy:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/MkultraUSA/battle_buddy
+            org.opencontainers.image.revision=${{ github.sha }}

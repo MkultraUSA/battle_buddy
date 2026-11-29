@@ -700,6 +700,16 @@ _IDENTITY_COLUMNS = (
     "lat", "lon", "incident_id", "state", "first_ts", "updated_ts",
 )
 
+# apd_seen (schema.sql:225) is created here too, not only by schema.sql, so a
+# fresh database that never ran the schema bootstrap does not crash the news
+# poller's first cycle with "no such table: apd_seen".
+_SEEN_DDL = """
+    CREATE TABLE IF NOT EXISTS apd_seen (
+        url TEXT PRIMARY KEY,
+        ts  REAL NOT NULL
+    );
+"""
+
 
 def _identity_is_recorded(identity: dict | None) -> bool:
     """True when the ledger says this article's outcome is already durable.
@@ -1022,17 +1032,19 @@ class APDNewsPoller(BasePoller):
 
     @staticmethod
     def ensure_schema(db_path: str) -> None:
-        """Create the durable identity ledger if it is not there yet.
+        """Create the durable identity ledger and the apd_seen dedup set.
 
-        Migration-safe by construction: one idempotent ``CREATE TABLE IF NOT
-        EXISTS`` (plus its index) on the poller's own path, so an existing
-        production database gains the ledger on its next cycle — no ALTER, no
-        schema rewrite, and not one existing row touched. The same DDL is in
-        schema.sql, so a fresh database built from the schema is identical.
+        Migration-safe by construction: two idempotent ``CREATE TABLE IF NOT
+        EXISTS`` statements (plus the ledger index) on the poller's own path,
+        so an existing production database gains the tables on its next cycle
+        — no ALTER, no schema rewrite, and not one existing row touched. The
+        same DDL is in schema.sql, so a fresh database built from the schema
+        is identical.
         """
         conn = sqlite3.connect(db_path)
         try:
             conn.executescript(_IDENTITY_DDL)
+            conn.executescript(_SEEN_DDL)
             conn.commit()
         finally:
             conn.close()
