@@ -114,12 +114,6 @@ _APD_HEADLINE_KW: list[str] = [
     "arrest", "suspect", "murder", "aggravated",
 ]
 
-# "dead" / "killed" widen the gate on word boundaries only: a plain substring
-# "dead" also hits "deadline". This widens the gate alone — classification
-# (_article_itype_from_title) still requires "homicide"/"murder" for a
-# HOMICIDE seed entry, so neither word appends a homicide on its own.
-_APD_HEADLINE_EXTRA_RE = re.compile(r"\b(?:dead|killed)\b")
-
 _ARTICLE_STOP_WORDS: frozenset[str] = frozenset({
     "a", "an", "the", "and", "or", "in", "on", "at", "of", "to", "is", "was",
     "are", "were", "for", "with", "that", "this", "from", "by", "has", "have",
@@ -243,10 +237,20 @@ def _normalize_seed_text(value: object) -> str:
     return re.sub(r"\s+", " ", str(value or "").strip().lower())
 
 
+_SEED_PLACEHOLDER_RE = re.compile(r"(?:unknown|unidentified)\b")
+
+
 def _seed_victim_is_known(normalized_victim: str) -> bool:
     """A victim is usable as a dedupe key only when named (seed uses
-    'Unknown' and '' for unidentified cases — never dedupe on those)."""
-    return bool(normalized_victim) and normalized_victim != "unknown"
+    'Unknown', 'Unidentified …' and '' for unidentified cases — never
+    dedupe on those)."""
+    return bool(normalized_victim) and not _SEED_PLACEHOLDER_RE.match(normalized_victim)
+
+
+def _seed_address_is_specific(normalized_address: str) -> bool:
+    """An address is usable as a dedupe key only when it names a real
+    location ('' and 'Unknown'/'Unidentified …' are placeholders)."""
+    return bool(normalized_address) and not _SEED_PLACEHOLDER_RE.match(normalized_address)
 
 
 def _append_homicide_json(
@@ -268,7 +272,9 @@ def _append_homicide_json(
     - Deduplication, in order:
       1. normalized URL match (first entry for a URL wins);
       2. same ``date`` AND a known (non-placeholder) normalized ``victim``;
-      3. same ``date`` AND a specific (non-empty) normalized ``address``.
+      3. same ``date`` AND a specific (non-placeholder) ``address``, only
+         when at least one side's victim is a placeholder — two named
+         victims at the same address are two cases.
       Date alone is never a dedupe key.
     """
     if not url:
@@ -296,7 +302,10 @@ def _append_homicide_json(
                 )
                 return
             h_address = _normalize_seed_text(h.get("address"))
-            if address_key and h_address == address_key:
+            if (address_key and _seed_address_is_specific(address_key)
+                    and h_address == address_key
+                    and not (_seed_victim_is_known(victim_key)
+                             and _seed_victim_is_known(h_victim))):
                 logger.info(
                     "[apd-news] homicide append skipped: same date+address "
                     "(%s, %s)", date, address,
@@ -1337,8 +1346,7 @@ class APDNewsPoller(BasePoller):
         from modules.pollers import send_dm_alert  # noqa: PLC0415
 
         title_lower = article["title"].lower()
-        if not (any(kw in title_lower for kw in _APD_HEADLINE_KW)
-                or _APD_HEADLINE_EXTRA_RE.search(title_lower)):
+        if not any(kw in title_lower for kw in _APD_HEADLINE_KW):
             logger.info("[news] SKIP apd_pr (headline): %s", article["title"])
             return
 

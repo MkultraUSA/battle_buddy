@@ -1019,25 +1019,20 @@ class TestPollAPDPressReleases(unittest.TestCase):
         self.assertEqual(len(inc_rows), 0)
         send_dm.assert_not_called()
 
-    def test_headline_dead_word_passes_gate(self):
+    # "dead"/"killed" headlines no longer pass the headline gate at all
+    # (PR #214 review: the gate admitted crash and wreck stories).
+    def test_headline_dead_word_is_skipped(self):
         rss = _make_rss([{"title": "APD: Man dead after downtown wreck", "link": "https://kxan.com/dead1", "pubDate": _PUB_DATE}])
-        self._run_poll(rss)
+        send_dm = mock.MagicMock()
+        self._run_poll(rss, send_dm=send_dm)
         conn = sqlite3.connect(self.db_path)
-        rows = [r[0] for r in conn.execute("SELECT url FROM apd_seen")]
+        inc_rows = conn.execute("SELECT * FROM incidents").fetchall()
         conn.close()
-        self.assertTrue(any("dead1" in r for r in rows))
+        self.assertEqual(len(inc_rows), 0)
+        send_dm.assert_not_called()
 
-    def test_headline_killed_word_passes_gate(self):
+    def test_headline_killed_word_is_skipped(self):
         rss = _make_rss([{"title": "APD: Woman killed in north Austin wreck", "link": "https://kxan.com/killed1", "pubDate": _PUB_DATE}])
-        self._run_poll(rss)
-        conn = sqlite3.connect(self.db_path)
-        rows = [r[0] for r in conn.execute("SELECT url FROM apd_seen")]
-        conn.close()
-        self.assertTrue(any("killed1" in r for r in rows))
-
-    def test_headline_deadline_substring_does_not_pass_gate(self):
-        # "deadline" contains "dead" as a substring, not on a word boundary.
-        rss = _make_rss([{"title": "APD sets deadline for traffic camera rollout", "link": "https://kxan.com/deadline", "pubDate": _PUB_DATE}])
         send_dm = mock.MagicMock()
         self._run_poll(rss, send_dm=send_dm)
         conn = sqlite3.connect(self.db_path)
@@ -1878,6 +1873,32 @@ class TestAppendHomicideJson(_SeedSandboxTest):
         self._append("https://kxan.com/v1", victim="Jane Roe, 22")
         self._append("https://kvue.com/v2", victim="John Moe, 44",
                      address="200 Oak Ave")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_two_named_victims_same_date_address_append_twice(self):
+        """Address dedupe applies only when a victim is a placeholder:
+        two named victims at the same date and address are two cases."""
+        self._append("https://kxan.com/dup-addr1", victim="Jane Roe, 22",
+                     address="100 Main St")
+        self._append("https://kvue.com/dup-addr2", victim="John Moe, 44",
+                     address="100 Main St")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_two_unidentified_victims_same_date_append_twice(self):
+        """'Unidentified' is a placeholder: never a victim dedupe key, even
+        at different addresses on the same date."""
+        self._append("https://kxan.com/unid1", victim="Unidentified")
+        self._append("https://kvue.com/unid2", victim="Unidentified",
+                     address="200 Oak Ave")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_placeholder_address_is_not_a_dedupe_key(self):
+        """'Unknown'/'Unidentified' addresses never dedupe, even when the
+        victim is a placeholder too."""
+        self._append("https://kxan.com/phaddr1", victim="Unknown",
+                     address="Unknown")
+        self._append("https://kvue.com/phaddr2", victim="",
+                     address="Unidentified")
         self.assertEqual(len(self._read_seed()), 4)
 
     def test_dedupe_skips_are_logged(self):
