@@ -7,6 +7,10 @@ Migrated from modules/pollers_legacy.py as part of the BasePoller refactor.
 The poller tracks low-altitude helicopters and known Austin-area public safety
 air assets, writes aircraft trails, posts ATAK markers, and alerts on LEO
 aircraft and orbiting behavior.
+
+Aircraft data comes primarily from the adsb_selfeed snapshot held in
+modules.aircraft._snapshot (same process), with a direct api.adsb.lol call as
+fallback; see fetch_aircraft().
 """
 
 from __future__ import annotations
@@ -26,6 +30,10 @@ logger = logging.getLogger("ADSBAirAssetPoller")
 
 ADSB_LOL_URL = "https://api.adsb.lol/v2/lat/30.2672/lon/-97.7431/dist/52"
 ADSB_INTERVAL: float = 30.0
+# The adsb_selfeed cron feeds POST /api/adsb/ingest roughly every minute; a
+# snapshot older than this is considered stale and the poller falls back to a
+# direct api.adsb.lol call. Mirrors _MAX_AGE_SECONDS in modules/aircraft.py.
+ADSB_SNAPSHOT_MAX_AGE: float = 120.0
 ADSB_MAX_ALT_FT = 5000
 ADSB_TRAIL_SECS = 1800
 ADSB_REFRACTORY = 1800
@@ -140,11 +148,43 @@ class ADSBAirAssetPoller(BasePoller):
 
     @staticmethod
     def fetch_aircraft() -> dict:
+        """Return the latest Austin-area ADS-B snapshot.
+
+        Primary source is the in-process snapshot the adsb_selfeed cron keeps
+        fresh via POST /api/adsb/ingest (same audio_receiver.py process, see
+        modules/aircraft.py). That keeps api.adsb.lol traffic to the one
+        selfeed call per cron tick, so the poller no longer burns the
+        api.adsb.lol rate budget every 30 s and stops failing with 429s. A
+        direct api.adsb.lol call stays as the fallback for when the selfeed
+        cron is down, and both sources failing still raises.
+        """
+        snapshot = ADSBAirAssetPoller.snapshot_aircraft()
+        if snapshot is not None:
+            return snapshot
+
         req = urllib.request.Request(
             ADSB_LOL_URL,
             headers={"User-Agent": "BattleBuddy/2.0", "Accept": "application/json"},
         )
         return json.loads(urllib.request.urlopen(req, timeout=20).read())
+
+    @staticmethod
+    def snapshot_aircraft() -> dict | None:
+        """Return {"now": ..., "ac": [...]} from the selfeed snapshot, or None.
+
+        None means the snapshot is missing or older than ADSB_SNAPSHOT_MAX_AGE
+        and the caller should use the direct api.adsb.lol fallback.
+        """
+        from modules import aircraft as aircraft_module  # noqa: PLC0415
+
+        with aircraft_module._snapshot_lock:
+            snapshot = dict(aircraft_module._snapshot)
+            snapshot["aircraft"] = list(aircraft_module._snapshot["aircraft"])
+
+        received_at = float(snapshot.get("received_at") or 0.0)
+        if not received_at or time.time() - received_at > ADSB_SNAPSHOT_MAX_AGE:
+            return None
+        return {"now": snapshot.get("now") or received_at, "ac": snapshot["aircraft"]}
 
     @staticmethod
     def prune_positions(db_path: str, now: float) -> None:

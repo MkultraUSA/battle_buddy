@@ -7,6 +7,8 @@ from __future__ import annotations
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock as mock
 from pathlib import Path
@@ -148,6 +150,60 @@ class ADSBAirAssetPollerTests(unittest.TestCase):
                 poller.run()
 
         self.assertIn("[adsb] fetch error: network down", logs.output[0])
+
+    def _stub_aircraft_module(self, snapshot):
+        """Stub modules.aircraft for snapshot_aircraft(), bypassing any real import.
+
+        The stubs are plain module objects here; mock.patch.dict(sys.modules,
+        ...) inserts and removes them, so nothing leaks into other test
+        modules (a leaked spec-less "modules" stub breaks later imports).
+        The attribute is set on a stubbed parent package so `from modules
+        import aircraft` resolves to the stub even when the real
+        modules.aircraft was already imported by another test module.
+        """
+        aircraft_mod = type(sys)("modules.aircraft")
+        aircraft_mod.__package__ = "modules"
+        aircraft_mod._snapshot_lock = threading.Lock()
+        aircraft_mod._snapshot = snapshot
+        package = type(sys)("modules")
+        package.__path__ = []
+        package.aircraft = aircraft_mod
+        return {"modules": package, "modules.aircraft": aircraft_mod}
+
+    @mock.patch.object(adsb.urllib.request, "urlopen")
+    def test_fetch_aircraft_prefers_fresh_selfeed_snapshot(self, mock_urlopen):
+        now = time.time()
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": now - 10,
+            "received_at": now,
+            "aircraft": [{"hex": "a820f8", "lat": 30.25, "lon": -97.75}],
+        })):
+            data = ADSBAirAssetPoller.fetch_aircraft()
+
+        self.assertEqual(data["ac"], [{"hex": "a820f8", "lat": 30.25, "lon": -97.75}])
+        self.assertEqual(data["now"], now - 10)
+        mock_urlopen.assert_not_called()
+
+    @mock.patch.object(adsb.urllib.request, "urlopen")
+    def test_fetch_aircraft_falls_back_to_remote_when_snapshot_stale(self, mock_urlopen):
+        mock_urlopen.return_value = mock.MagicMock(
+            read=lambda: b'{"now": 5, "ac": [{"hex": "abc"}]}'
+        )
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": 0,
+            "received_at": time.time() - adsb.ADSB_SNAPSHOT_MAX_AGE - 1,
+            "aircraft": [{"hex": "stale"}],
+        })):
+            data = ADSBAirAssetPoller.fetch_aircraft()
+
+        self.assertEqual(data["ac"], [{"hex": "abc"}])
+        mock_urlopen.assert_called_once()
+
+    def test_snapshot_aircraft_returns_none_when_empty(self):
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module(
+            {"now": 0.0, "received_at": 0.0, "aircraft": []},
+        )):
+            self.assertIsNone(ADSBAirAssetPoller.snapshot_aircraft())
 
     def test_normalize_filters_ground_high_and_non_helo_unknowns(self):
         self.assertIsNone(ADSBAirAssetPoller.normalize_aircraft({"hex": "abc", "lat": 1, "lon": 2, "alt_baro": "ground"}))
