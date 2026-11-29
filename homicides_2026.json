@@ -488,5 +488,82 @@
     "lon": -97.6915,
     "source": "FOX7",
     "n": 44
+  },
+  {
+    "n": 45,
+    "date": "2026-09-23",
+    "address": "200 block of Virtus Bend",
+    "victim": "Dmario Antonie Jones, Black male, 05/09/2002",
+    "summary": "Homicide Investigation in the 200 block of Virtus Bend",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-200-block-virtus-bend",
+    "lat": 30.17815,
+    "lon": -97.78758,
+    "source": "APD"
+  },
+  {
+    "n": 46,
+    "date": "2026-09-23",
+    "address": "1000 block of Springdale Road",
+    "victim": "Jacob Villanueva, Hispanic male, 5/11/1997",
+    "summary": "Homicide Investigation in the 1000 block of Springdale Road",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-1000-block-springdale-road",
+    "lat": 30.26984,
+    "lon": -97.69291,
+    "source": "APD"
+  },
+  {
+    "n": 47,
+    "date": "2026-10-06",
+    "address": "1000 block of Norwood Park Boulevard",
+    "victim": "Jeffrey Grable, White male, 05/02/1960",
+    "summary": "Homicide Investigation in the 1000 block of Norwood Park Boulevard",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-1000-block-norwood-park-boulevard",
+    "lat": 30.34048,
+    "lon": -97.69361,
+    "source": "APD"
+  },
+  {
+    "n": 48,
+    "date": "2026-06-24",
+    "address": "101 Brushy Street (construction site)",
+    "victim": "Cancel-Vargas, Luis Gerardo Hispanic male, 5/29/1979",
+    "summary": "Homicide Investigation at 101 Brushy Street",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-101-brushy-street",
+    "lat": 30.261,
+    "lon": -97.7354,
+    "source": "APD"
+  },
+  {
+    "n": 49,
+    "date": "2026-10-06",
+    "address": "11300 block of Menchaca Road",
+    "victim": "Miguel Guevara, Hispanic male, 10/14/1991",
+    "summary": "Homicide Investigation in the 11300 block of Menchaca Road",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-11300-block-menchaca-road",
+    "lat": 30.15793,
+    "lon": -97.8334,
+    "source": "APD"
+  },
+  {
+    "n": 50,
+    "date": "2026-11-05",
+    "address": "3909 Guadalupe Street",
+    "victim": "Bruce Williams",
+    "summary": "Homicide Investigation at 3909 Guadalupe Street. Probable match to 2026-11-06 KVUE report (KVUE page returned 403 during review; match rests on URL slug and dates).",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-3909-guadalupe-street",
+    "lat": 30.304176,
+    "lon": -97.73715,
+    "source": "APD"
+  },
+  {
+    "n": 51,
+    "date": "2026-03-11",
+    "address": "710 W. Cesar Chavez Street",
+    "victim": "Alonzo Mabry",
+    "summary": "Homicide Investigation at 710 W. Cesar Chavez Street; suspect Daniel Vasquez arrested.",
+    "url": "https://www.austintexas.gov/police/news/homicide-investigation-710-w-cesar-chavez-street",
+    "lat": 30.265387,
+    "lon": -97.751324,
+    "source": "APD"
   }
 ]
