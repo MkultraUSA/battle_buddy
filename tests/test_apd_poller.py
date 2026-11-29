@@ -401,6 +401,27 @@ class TestAPDNewsPolllerInit(unittest.TestCase):
     def setUp(self):
         self.poller = APDNewsPoller()
 
+    def test_startup_log_reports_seed(self):
+        tmpdir = _install_seed_sandbox(self)
+        seed_path = os.path.join(tmpdir, _SEED_BASENAME)
+        with open(seed_path, "w") as f:
+            json.dump([{"n": 1}, {"n": 2}, {"n": 3}], f)
+        with self.assertLogs("APDNewsPoller", level="INFO") as logs:
+            APDNewsPoller()
+        joined = "\n".join(logs.output)
+        self.assertIn("[apd-news] started:", joined)
+        self.assertIn(f"seed={seed_path}", joined)
+        self.assertIn("entries=3", joined)
+
+    def test_startup_bad_seed_logs_warning_and_does_not_raise(self):
+        tmpdir = _install_seed_sandbox(self)
+        with open(os.path.join(tmpdir, _SEED_BASENAME), "w") as f:
+            f.write("{not json at all")
+        with self.assertLogs("APDNewsPoller", level="WARNING") as logs:
+            poller = APDNewsPoller()  # must not raise
+        self.assertIn("seed not loaded", "\n".join(logs.output))
+        self.assertIsInstance(poller, BasePoller)
+
     def test_is_base_poller_subclass(self):
         self.assertIsInstance(self.poller, BasePoller)
 
@@ -550,6 +571,13 @@ class TestClassifyItype(unittest.TestCase):
     def test_default_fallback(self):
         # Unknown headline → SHOOTING (default)
         self.assertEqual(self._c("APD issues press release"), "SHOOTING")
+
+    def test_dead_word_alone_not_homicide(self):
+        # "dead" widens the headline gate only, never the HOMICIDE classifier.
+        self.assertNotEqual(self._c("Man dead after downtown wreck"), "HOMICIDE")
+
+    def test_killed_word_alone_not_homicide(self):
+        self.assertNotEqual(self._c("Woman killed in north Austin crash"), "HOMICIDE")
 
 
 # ===========================================================================
@@ -983,6 +1011,28 @@ class TestPollAPDPressReleases(unittest.TestCase):
 
     def test_headline_without_keyword_is_skipped(self):
         rss = _make_rss([{"title": "APD awards ceremony downtown", "link": "https://kxan.com/awards", "pubDate": _PUB_DATE}])
+        send_dm = mock.MagicMock()
+        self._run_poll(rss, send_dm=send_dm)
+        conn = sqlite3.connect(self.db_path)
+        inc_rows = conn.execute("SELECT * FROM incidents").fetchall()
+        conn.close()
+        self.assertEqual(len(inc_rows), 0)
+        send_dm.assert_not_called()
+
+    # "dead"/"killed" headlines no longer pass the headline gate at all
+    # (PR #214 review: the gate admitted crash and wreck stories).
+    def test_headline_dead_word_is_skipped(self):
+        rss = _make_rss([{"title": "APD: Man dead after downtown wreck", "link": "https://kxan.com/dead1", "pubDate": _PUB_DATE}])
+        send_dm = mock.MagicMock()
+        self._run_poll(rss, send_dm=send_dm)
+        conn = sqlite3.connect(self.db_path)
+        inc_rows = conn.execute("SELECT * FROM incidents").fetchall()
+        conn.close()
+        self.assertEqual(len(inc_rows), 0)
+        send_dm.assert_not_called()
+
+    def test_headline_killed_word_is_skipped(self):
+        rss = _make_rss([{"title": "APD: Woman killed in north Austin wreck", "link": "https://kxan.com/killed1", "pubDate": _PUB_DATE}])
         send_dm = mock.MagicMock()
         self._run_poll(rss, send_dm=send_dm)
         conn = sqlite3.connect(self.db_path)
@@ -1766,7 +1816,9 @@ class TestAppendHomicideJson(_SeedSandboxTest):
         self.assertEqual(entry["lat"], 30.27)
         self.assertEqual(entry["lon"], -97.74)
 
-        self._append("https://kxan.com/no-geo")
+        # Different address AND date: the date+address dedupe must not fire.
+        self._append("https://kxan.com/no-geo", date="2026-03-02",
+                     address="200 Oak Ave")
         entry = self._read_seed()[-1]
         self.assertNotIn("lat", entry)
         self.assertNotIn("lon", entry)
@@ -1774,6 +1826,88 @@ class TestAppendHomicideJson(_SeedSandboxTest):
     def test_duplicate_url_is_deduped(self):
         self._append("https://kxan.com/first")
         self.assertEqual(len(self._read_seed()), 2)
+
+    def test_duplicate_url_with_tracking_params_is_deduped(self):
+        self._append("https://kxan.com/first?utm_source=rss&utm_medium=feed")
+        self.assertEqual(len(self._read_seed()), 2)
+
+    def test_duplicate_url_fragment_and_slash_is_deduped(self):
+        self._append("https://kxan.com/second/?utm_campaign=x#section")
+        self.assertEqual(len(self._read_seed()), 2)
+
+    def test_same_case_two_urls_appends_once(self):
+        """Same date + same named victim from two different URLs = one case."""
+        self._append("https://kxan.com/alt-outlet",
+                     victim="John Doe, 30")
+        self.assertEqual(len(self._read_seed()), 3)
+        self._append("https://kvue.com/other-outlet",
+                     victim="John Doe, 30")
+        self.assertEqual(len(self._read_seed()), 3)
+
+    def test_same_date_unknown_victim_appends(self):
+        """'Unknown' is a placeholder: never a victim dedupe key."""
+        self._append("https://kxan.com/unk1", victim="Unknown")
+        self.assertEqual(len(self._read_seed()), 3)
+        self._append("https://kvue.com/unk2", victim="Unknown",
+                     address="200 Oak Ave")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_same_date_empty_victim_appends(self):
+        """Empty victim + empty address = no key at all: date alone never dedupes."""
+        self._append("https://kxan.com/empty1", victim="", address="")
+        self.assertEqual(len(self._read_seed()), 3)
+        self._append("https://kvue.com/empty2", victim="", address="")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_same_date_address_dedupes(self):
+        """Same date + same specific address = duplicate even with a new URL."""
+        self._append("https://kxan.com/addr1", victim="Unknown",
+                     address="100 Main St")
+        self.assertEqual(len(self._read_seed()), 3)
+        self._append("https://kvue.com/addr2", victim="",
+                     address="100 Main St")
+        self.assertEqual(len(self._read_seed()), 3)
+
+    def test_two_victims_same_date_append_twice(self):
+        """Two distinct named victims on one date are two cases."""
+        self._append("https://kxan.com/v1", victim="Jane Roe, 22")
+        self._append("https://kvue.com/v2", victim="John Moe, 44",
+                     address="200 Oak Ave")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_two_named_victims_same_date_address_append_twice(self):
+        """Address dedupe applies only when a victim is a placeholder:
+        two named victims at the same date and address are two cases."""
+        self._append("https://kxan.com/dup-addr1", victim="Jane Roe, 22",
+                     address="100 Main St")
+        self._append("https://kvue.com/dup-addr2", victim="John Moe, 44",
+                     address="100 Main St")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_two_unidentified_victims_same_date_append_twice(self):
+        """'Unidentified' is a placeholder: never a victim dedupe key, even
+        at different addresses on the same date."""
+        self._append("https://kxan.com/unid1", victim="Unidentified")
+        self._append("https://kvue.com/unid2", victim="Unidentified",
+                     address="200 Oak Ave")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_placeholder_address_is_not_a_dedupe_key(self):
+        """'Unknown'/'Unidentified' addresses never dedupe, even when the
+        victim is a placeholder too."""
+        self._append("https://kxan.com/phaddr1", victim="Unknown",
+                     address="Unknown")
+        self._append("https://kvue.com/phaddr2", victim="",
+                     address="Unidentified")
+        self.assertEqual(len(self._read_seed()), 4)
+
+    def test_dedupe_skips_are_logged(self):
+        with self.assertLogs("APDNewsPoller", level="INFO") as logs:
+            self._append("https://kxan.com/first")
+            self._append("")
+        joined = "\n".join(logs.output)
+        self.assertIn("duplicate url", joined)
+        self.assertIn("empty url", joined)
 
     def test_empty_url_is_dropped_without_writing(self):
         with _WriteAuditor() as auditor:
