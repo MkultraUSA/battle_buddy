@@ -114,6 +114,12 @@ _APD_HEADLINE_KW: list[str] = [
     "arrest", "suspect", "murder", "aggravated",
 ]
 
+# "dead" / "killed" widen the gate on word boundaries only: a plain substring
+# "dead" also hits "deadline". This widens the gate alone — classification
+# (_article_itype_from_title) still requires "homicide"/"murder" for a
+# HOMICIDE seed entry, so neither word appends a homicide on its own.
+_APD_HEADLINE_EXTRA_RE = re.compile(r"\b(?:dead|killed)\b")
+
 _ARTICLE_STOP_WORDS: frozenset[str] = frozenset({
     "a", "an", "the", "and", "or", "in", "on", "at", "of", "to", "is", "was",
     "are", "were", "for", "with", "that", "this", "from", "by", "has", "have",
@@ -199,6 +205,50 @@ def _load_homicide_seed(path: str) -> list[dict]:
     return data
 
 
+_URL_TRACK_PARAMS = frozenset({
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "fbclid", "gclid", "dclid", "msclkid", "yclid", "igshid", "si",
+    "ref", "ref_src", "cmpid", "ncid",
+})
+
+
+def _normalize_url(url: str) -> str:
+    """Normalize a news URL for duplicate comparison.
+
+    Lowercases scheme/host, strips the fragment, common tracking parameters
+    and a trailing slash on non-root paths. Unparseable URLs are lowercased.
+    """
+    url = (url or "").strip()
+    if not url:
+        return ""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url.lower()
+    query = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k.lower() not in _URL_TRACK_PARAMS
+    ]
+    path = parts.path
+    if len(path) > 1:
+        path = path.rstrip("/")
+    return urllib.parse.urlunsplit((
+        parts.scheme.lower(), parts.netloc.lower(), path,
+        urllib.parse.urlencode(query), "",
+    ))
+
+
+def _normalize_seed_text(value: object) -> str:
+    """Collapse whitespace and case for seed date/victim/address comparison."""
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+
+def _seed_victim_is_known(normalized_victim: str) -> bool:
+    """A victim is usable as a dedupe key only when named (seed uses
+    'Unknown' and '' for unidentified cases — never dedupe on those)."""
+    return bool(normalized_victim) and normalized_victim != "unknown"
+
+
 def _append_homicide_json(
     *,
     inc_id: int,
@@ -214,23 +264,44 @@ def _append_homicide_json(
 
     Enforces the canonical area-wide homicide counting policy:
     - ``url`` must be a non-empty string (the source press-release link).
-      Entries without a URL are silently dropped — they cannot be verified.
-    - Deduplication is by exact URL match; the first entry for a given URL wins.
-
-    The target is resolved by :func:`_homicide_seed_path` on every call, so the
-    write follows BATTLE_BUDDY_HOME / HOMICIDE_SEED_PATH and a clean clone can
-    never write to /opt/battlebuddy. A missing, corrupt, or unwritable seed
-    raises :class:`HomicideSeedError` so the cycle is reported as failed rather
-    than silently overwriting the curated history with a single new entry.
+      Entries without a URL are logged and dropped — they cannot be verified.
+    - Deduplication, in order:
+      1. normalized URL match (first entry for a URL wins);
+      2. same ``date`` AND a known (non-placeholder) normalized ``victim``;
+      3. same ``date`` AND a specific (non-empty) normalized ``address``.
+      Date alone is never a dedupe key.
     """
     if not url:
+        logger.info("[apd-news] homicide append skipped: empty url")
         return
     path = _homicide_seed_path()
     with _HOMICIDE_JSON_LOCK:
         data = _load_homicide_seed(path)
-        # Deduplicate by URL
-        if any(h.get("url") == url for h in data):
-            return
+        norm_url = _normalize_url(url)
+        victim_key = _normalize_seed_text(victim)
+        address_key = _normalize_seed_text(address)
+        for h in data:
+            if _normalize_url(str(h.get("url") or "")) == norm_url:
+                logger.info(
+                    "[apd-news] homicide append skipped: duplicate url %s", url
+                )
+                return
+            if str(h.get("date") or "") != str(date):
+                continue
+            h_victim = _normalize_seed_text(h.get("victim"))
+            if _seed_victim_is_known(victim_key) and h_victim == victim_key:
+                logger.info(
+                    "[apd-news] homicide append skipped: same date+victim "
+                    "(%s, %s)", date, victim,
+                )
+                return
+            h_address = _normalize_seed_text(h.get("address"))
+            if address_key and h_address == address_key:
+                logger.info(
+                    "[apd-news] homicide append skipped: same date+address "
+                    "(%s, %s)", date, address,
+                )
+                return
         n = max((h.get("n", 0) for h in data), default=0) + 1
         entry = {"n": n, "date": date, "address": address,
                  "victim": victim, "summary": summary, "url": url}
@@ -1029,6 +1100,19 @@ class APDNewsPoller(BasePoller):
         super().__init__(interval=int(self.INTERVAL))
         self._lock = threading.Lock()
         self._schema_db_path: str | None = None
+        # Startup visibility: which seed file is wired in and how many entries
+        # it holds. A seed load failure is logged as a warning and does not
+        # raise — the per-cycle HomicideSeedError behaviour is unchanged.
+        try:
+            _seed_path = _homicide_seed_path()
+            _seed_entries = len(_load_homicide_seed(_seed_path))
+        except HomicideSeedError as exc:
+            logger.warning("[apd-news] startup: homicide seed not loaded: %s", exc)
+        else:
+            logger.info(
+                "[apd-news] started: interval=%ss seed=%s entries=%d",
+                int(self.INTERVAL), _seed_path, _seed_entries,
+            )
 
     @staticmethod
     def ensure_schema(db_path: str) -> None:
@@ -1253,7 +1337,8 @@ class APDNewsPoller(BasePoller):
         from modules.pollers import send_dm_alert  # noqa: PLC0415
 
         title_lower = article["title"].lower()
-        if not any(kw in title_lower for kw in _APD_HEADLINE_KW):
+        if not (any(kw in title_lower for kw in _APD_HEADLINE_KW)
+                or _APD_HEADLINE_EXTRA_RE.search(title_lower)):
             logger.info("[news] SKIP apd_pr (headline): %s", article["title"])
             return
 
