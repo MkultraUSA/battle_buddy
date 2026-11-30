@@ -87,6 +87,10 @@ class ADSBAirAssetPollerTests(unittest.TestCase):
 
     def tearDown(self):
         Path(self.db_path).unlink(missing_ok=True)
+        # The fallback refractory is class-level state; a test that trips it
+        # must not leak into the next one.
+        with ADSBAirAssetPoller._fallback_lock:
+            ADSBAirAssetPoller._fallback_failed_at = 0.0
 
     def _unknown_helo(self, icao="abc123"):
         return {
@@ -198,6 +202,71 @@ class ADSBAirAssetPollerTests(unittest.TestCase):
 
         self.assertEqual(data["ac"], [{"hex": "abc"}])
         mock_urlopen.assert_called_once()
+
+    @mock.patch.object(adsb.urllib.request, "urlopen")
+    def test_fetch_aircraft_respects_fallback_refractory(self, mock_urlopen):
+        """A recent fallback failure must raise locally, not re-hit the API.
+
+        The 2026-11-30 prod incident: with the selfeed snapshot stale, the
+        poller called api.adsb.lol on every attempt and kept the rate-limited
+        host IP pinned in 429s.
+        """
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": 0,
+            "received_at": time.time() - adsb.ADSB_SNAPSHOT_MAX_AGE - 1,
+            "aircraft": [{"hex": "stale"}],
+        })), mock.patch.object(
+            ADSBAirAssetPoller, "_fallback_failed_at", time.time() - 30.0,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "fallback in cooldown"):
+                ADSBAirAssetPoller.fetch_aircraft()
+
+        mock_urlopen.assert_not_called()
+
+    @mock.patch.object(adsb.urllib.request, "urlopen")
+    def test_failed_fallback_sets_refractory_timestamp(self, mock_urlopen):
+        mock_urlopen.side_effect = OSError("429-like failure")
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": 0,
+            "received_at": time.time() - adsb.ADSB_SNAPSHOT_MAX_AGE - 1,
+            "aircraft": [{"hex": "stale"}],
+        })):
+            with self.assertRaises(OSError):
+                ADSBAirAssetPoller.fetch_aircraft()
+
+        with ADSBAirAssetPoller._fallback_lock:
+            failed_at = ADSBAirAssetPoller._fallback_failed_at
+        self.assertGreater(failed_at, time.time() - 5.0)
+
+        # A later attempt inside the refractory must not reach the API.
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": 0,
+            "received_at": time.time() - adsb.ADSB_SNAPSHOT_MAX_AGE - 1,
+            "aircraft": [{"hex": "stale"}],
+        })):
+            mock_urlopen.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "fallback in cooldown"):
+                ADSBAirAssetPoller.fetch_aircraft()
+        mock_urlopen.assert_not_called()
+
+    @mock.patch.object(adsb.urllib.request, "urlopen")
+    def test_successful_fallback_clears_refractory(self, mock_urlopen):
+        mock_urlopen.return_value = mock.MagicMock(
+            read=lambda: b'{"now": 5, "ac": [{"hex": "abc"}]}'
+        )
+        with mock.patch.dict(sys.modules, self._stub_aircraft_module({
+            "now": 0,
+            "received_at": time.time() - adsb.ADSB_SNAPSHOT_MAX_AGE - 1,
+            "aircraft": [{"hex": "stale"}],
+        })), mock.patch.object(
+            ADSBAirAssetPoller, "_fallback_failed_at",
+            time.time() - adsb.ADSB_FALLBACK_REFRACTORY - 1,
+        ):
+            data = ADSBAirAssetPoller.fetch_aircraft()
+
+        self.assertEqual(data["ac"], [{"hex": "abc"}])
+        with ADSBAirAssetPoller._fallback_lock:
+            self.assertEqual(ADSBAirAssetPoller._fallback_failed_at, 0.0)
 
     def test_snapshot_aircraft_returns_none_when_empty(self):
         with mock.patch.dict(sys.modules, self._stub_aircraft_module(

@@ -34,6 +34,14 @@ ADSB_INTERVAL: float = 30.0
 # snapshot older than this is considered stale and the poller falls back to a
 # direct api.adsb.lol call. Mirrors _MAX_AGE_SECONDS in modules/aircraft.py.
 ADSB_SNAPSHOT_MAX_AGE: float = 120.0
+
+# After a failed fallback call, stay off api.adsb.lol for this long. When the
+# host IP is rate-limited, a 30 s poller retrying the fallback shares the
+# blame for keeping the IP pinned in 429s and starves the selfeed cron that
+# draws from the same budget. BasePoller's exponential backoff already spaces
+# retries, but it resets on process restart, which is exactly when a fresh
+# burst lands; the refractory survives that.
+ADSB_FALLBACK_REFRACTORY: float = 300.0
 ADSB_MAX_ALT_FT = 5000
 ADSB_TRAIL_SECS = 1800
 ADSB_REFRACTORY = 1800
@@ -71,6 +79,11 @@ class ADSBAirAssetPoller(BasePoller):
 
     NAME: str = "adsb-air-asset"
     INTERVAL: float = ADSB_INTERVAL
+
+    #: Timestamp of the last failed fallback call (0.0 = none), guarded so the
+    #: static entry point stays safe if two poller instances ever coexist.
+    _fallback_failed_at: float = 0.0
+    _fallback_lock = threading.Lock()
 
     def __init__(self) -> None:
         super().__init__(interval=self.INTERVAL)
@@ -156,17 +169,36 @@ class ADSBAirAssetPoller(BasePoller):
         selfeed call per cron tick, so the poller no longer burns the
         api.adsb.lol rate budget every 30 s and stops failing with 429s. A
         direct api.adsb.lol call stays as the fallback for when the selfeed
-        cron is down, and both sources failing still raises.
+        cron is down, held off for ADSB_FALLBACK_REFRACTORY after a failed
+        attempt so a rate-limited IP is not re-pinned by the poller itself.
+        Both sources failing still raises.
         """
         snapshot = ADSBAirAssetPoller.snapshot_aircraft()
         if snapshot is not None:
             return snapshot
 
+        now = time.time()
+        with ADSBAirAssetPoller._fallback_lock:
+            elapsed = now - ADSBAirAssetPoller._fallback_failed_at
+        if 0.0 <= elapsed < ADSB_FALLBACK_REFRACTORY:
+            raise RuntimeError(
+                f"adsb fallback in cooldown ({elapsed:.0f}s since last failure, "
+                f"refractory {ADSB_FALLBACK_REFRACTORY:.0f}s); "
+                "selfeed snapshot stale"
+            )
         req = urllib.request.Request(
             ADSB_LOL_URL,
             headers={"User-Agent": "BattleBuddy/2.0", "Accept": "application/json"},
         )
-        return json.loads(urllib.request.urlopen(req, timeout=20).read())
+        try:
+            data = json.loads(urllib.request.urlopen(req, timeout=20).read())
+        except Exception:
+            with ADSBAirAssetPoller._fallback_lock:
+                ADSBAirAssetPoller._fallback_failed_at = time.time()
+            raise
+        with ADSBAirAssetPoller._fallback_lock:
+            ADSBAirAssetPoller._fallback_failed_at = 0.0
+        return data
 
     @staticmethod
     def snapshot_aircraft() -> dict | None:
