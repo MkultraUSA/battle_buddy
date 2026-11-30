@@ -211,6 +211,7 @@ button[type=submit]:hover { background: #2563eb; }
     <a href="/public">Live Map</a>
     <a href="/public/aircraft">Aircraft</a>
     <a href="/public/homicides">Homicide Map</a>
+    <a href="/globe/">Disaster Globe</a>
     <a href="/public/feed">Live Feed</a>
     <a href="/public/about">About</a>
     <a href="/tip" class="active">Submit Tip</a>
