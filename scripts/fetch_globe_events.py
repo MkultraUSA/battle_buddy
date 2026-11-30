@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Scheduled, keyless California and worldwide feeds. Mutable output must stay outside the web root."""
 import argparse
+import hashlib
+import html
 import json
 import math
 import os
@@ -23,6 +25,128 @@ NDBC = 'https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt'
 CPC = 'https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml'
 GDACS = 'https://www.gdacs.org/xml/rss.xml'
 SOURCES = ('usgs', 'nws', 'wfigs', 'ndbc', 'cpc', 'usgs_world', 'gdacs')
+NEWS_FEEDS = {
+    'hackernews': ('https://feeds.feedburner.com/TheHackersNews', 'cyber'),
+    'bleeping': ('https://www.bleepingcomputer.com/feed/', 'cyber'),
+    'bbc': ('https://feeds.bbci.co.uk/news/world/rss.xml', 'world_news'),
+}
+# Original bank/payment-rail queries and approximate institution HQ coordinates.
+BANKS = [('Chase', '"Chase" bank (outage OR down OR "not working")', 40.752, -73.977),
+ ('Bank of America', '"Bank of America" (outage OR down OR "not working")', 35.227, -80.843),
+ ('Wells Fargo', '"Wells Fargo" (outage OR down OR "not working")', 37.795, -122.394),
+ ('Citibank', '"Citi" (outage OR down OR "not working")', 40.721, -73.987),
+ ('Capital One', '"Capital One" (outage OR down OR "not working")', 38.933, -77.184),
+ ('US Bank', '"U.S. Bank" (outage OR down)', 44.978, -93.272),
+ ('PNC', '"PNC" bank (outage OR down)', 40.441, -79.996),
+ ('Truist', '"Truist" (outage OR down)', 35.225, -80.838),
+ ('Charles Schwab', '"Charles Schwab" (outage OR down)', 33.003, -97.142),
+ ('Fidelity', '"Fidelity" (outage OR down)', 42.28, -71.04),
+ ('Zelle', '"Zelle" (outage OR down OR "not working")', 33.494, -111.926),
+ ('PayPal', '"PayPal" (outage OR down OR "not working")', 37.354, -121.89),
+ ('Cash App', '"Cash App" (outage OR down OR "not working")', 37.774, -122.41)]
+BANK_SOURCES = {'bank_' + re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_'): (name, query, lat, lon)
+                for name, query, lat, lon in BANKS}
+SOURCES += tuple(NEWS_FEEDS) + tuple(BANK_SOURCES)
+GAZETTEER = json.loads(Path(__file__).with_name('globe_gazetteer.json').read_text())
+CYBER_WORDS = r'\b(?:hack(?:s|ed|ers|ing)?|breach(?:es|ed)?|ransomware|ddos|data leak|cyberattack|cyber attack|malware|zero.day)\b'
+
+
+def plain_text(value):
+    return ' '.join(html.unescape(re.sub(r'<[^>]*>', ' ', value or '')).split())
+
+
+def geocode_news(text):
+    """Ported gazetteer: whole-word, longest match; no invented fallback location."""
+    matches = [(name, coords) for name, coords in GAZETTEER.items()
+               if re.search(r'(?<!\w)' + re.escape(name) + r'(?!\w)', text, re.I)]
+    if not matches:
+        return None
+    name, (lat, lon) = max(matches, key=lambda pair: len(pair[0]))
+    return name, lat, lon
+
+
+def news_id(category, title):
+    # Title identity intentionally crosses publishers/queries; source retention stays independent.
+    normalized = ' '.join(re.findall(r'\w+', title.casefold()))
+    return 'news:' + hashlib.sha1((category + ':' + normalized).encode()).hexdigest()
+
+
+def outage_report(title, bank):
+    """Google search is broad: require the named institution and service-outage wording."""
+    name = bank[0]
+    aliases = {'Citibank': r'citi(?:bank)?', 'US Bank': r'u\.?s\.? bank',
+               'Fidelity': r'fidelity(?: investments)?'}
+    if not re.search(r'\b' + aliases.get(name, re.escape(name)) + r'\b', title, re.I):
+        return False
+    if name == 'Fidelity' and re.search(r'\b(?:united fidelity|fidelity bank)\b', title, re.I):
+        return False  # Those are different institutions, not the investment platform.
+    if re.search(r'\b(?:outages?|not working|offline|unavailable|disruptions?)\b', title, re.I):
+        return True
+    # "Down" also describes stocks, sport and closures. Require service context.
+    return bool(re.search(r'\bdown\b', title, re.I) and
+                re.search(r'\b(?:app|website|online|login|payments?|network|systems?|services?)\b', title, re.I))
+
+
+def rss_news(source, url, category, bank=None, now=None):
+    raw = get_text(url, 'application/rss+xml, application/xml')
+    if '<!DOCTYPE' in raw.upper() or '<!ENTITY' in raw.upper():
+        raise ValueError('Unexpected XML declarations')
+    root = ET.fromstring(raw)
+    if root.tag != 'rss' or root.find('channel') is None:
+        raise ValueError('Invalid news RSS')
+    now = now or datetime.now(timezone.utc)
+    events = {}
+    for item in root.findall('./channel/item'):
+        title = plain_text(item.findtext('title'))
+        summary = plain_text(item.findtext('description'))[:1000]
+        link = (item.findtext('link') or '').strip()
+        if not title or urllib.parse.urlsplit(link).scheme not in ('http', 'https'):
+            continue
+        try:
+            published = parsedate_to_datetime(item.findtext('pubDate', ''))
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=timezone.utc)
+            published = published.astimezone(timezone.utc)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        age = (now - published).total_seconds()
+        if age < -300 or age > (48 * 3600 if bank else 7 * 86400):
+            continue
+        if category == 'cyber' and not re.search(CYBER_WORDS, title + ' ' + summary, re.I):
+            continue
+        if bank:
+            # Search matches are news reports, not measured network/service health.
+            if not outage_report(title, bank):
+                continue
+            name, _, lat, lon = bank
+            placement = name + ' institution HQ; not outage extent'
+        else:
+            # Headline location avoids placing a story from incidental boilerplate.
+            pos = geocode_news(title)
+            if not pos:
+                continue
+            name, lat, lon = pos
+            placement = name + ' gazetteer center inferred from headline; may describe an actor rather than impact'
+        key = news_id(category, title)
+        event = dict(id=key, source=source, category=category, title=title,
+                     summary=summary + '\nNews report; not a confirmed active incident. Approximate location: ' + placement + '.',
+                     lat=lat, lon=lon, location_method='institution_hq' if bank else 'headline_gazetteer',
+                     place=name, time=published.isoformat(), url=link)
+        if key not in events or event['time'] > events[key]['time']:
+            events[key] = event
+    return list(events.values())
+
+
+def news_loaders():
+    loaders = {source: (lambda s=source, u=url, c=category: rss_news(s, u, c))
+               for source, (url, category) in NEWS_FEEDS.items()}
+    for source, bank in BANK_SOURCES.items():
+        query = urllib.parse.urlencode({'q': bank[1] + ' when:2d', 'hl': 'en-US', 'gl': 'US', 'ceid': 'US:en'})
+        url = 'https://news.google.com/rss/search?' + query
+        loaders[source] = lambda s=source, u=url, b=bank: rss_news(s, u, 'outage', bank=b)
+    return loaders
+
+
 WAVE_MAX_AGE_SECONDS = 3 * 3600
 
 
@@ -312,7 +436,7 @@ def enso():
 
 
 def refresh(path, loaders=None):
-    loaders = loaders or dict(usgs=earthquakes, nws=weather, wfigs=fires, ndbc=waves, cpc=enso, usgs_world=world_earthquakes, gdacs=gdacs)
+    loaders = loaders or dict(usgs=earthquakes, nws=weather, wfigs=fires, ndbc=waves, cpc=enso, usgs_world=world_earthquakes, gdacs=gdacs, **news_loaders())
     previous = json.loads(path.read_text()) if path.exists() else {'events': [], 'sources': {}}
     now = datetime.now(timezone.utc).isoformat()
     events, sources, successes = [], {}, 0
