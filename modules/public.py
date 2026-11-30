@@ -1320,7 +1320,7 @@ def disaster_globe_vendor(filename):
 
 @public_bp.route("/globe/events.json")
 def disaster_globe_events():
-    path = Path(os.environ.get("GLOBE_EVENTS_PATH", "/var/lib/battlebuddy/data/globe-events.json"))
+    path = Path(os.environ.get("GLOBE_EVENTS_PATH", "/var/lib/battlebuddy-globe/data/globe-events.json"))
     if not path.is_file():
         abort(503, description="Globe event data is unavailable")
     response = send_file(path, mimetype="application/json", conditional=False)

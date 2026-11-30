@@ -186,6 +186,6 @@ def refresh(path, loaders=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=Path(os.environ.get('GLOBE_EVENTS_PATH', '/var/lib/battlebuddy/data/globe-events.json')))
+    parser.add_argument('--output', type=Path, default=Path(os.environ.get('GLOBE_EVENTS_PATH', '/var/lib/battlebuddy-globe/data/globe-events.json')))
     args = parser.parse_args()
     raise SystemExit(0 if refresh(args.output) else 1)

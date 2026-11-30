@@ -29,7 +29,7 @@ The browser requests only the shared snapshot, on load/every five minutes.
 NDBC buoy measurements and optional ENSO label are omitted; coastal hazards
 come from NWS. NWS hazards do not attribute a cause to El Nino.
 
-Only one mutable artifact is written: `/var/lib/battlebuddy/data/globe-events.json`
+Only one mutable artifact is written: `/var/lib/battlebuddy-globe/data/globe-events.json`
 (outside the repo and web root). Write uses fsync and atomic replace; do not
 mount just the inode into a container because atomic replacement changes it.
 Each successful source updates `sources.<name>.fetched_at`; failure keeps that
@@ -45,7 +45,7 @@ not the age of an event; source event times and links remain in event details.
 Included units: `systemd/bb-globe-fetch.service` and `.timer`.
 Proposed runtime: dedicated unprivileged `battlebuddy-globe` system user,
 `/usr/bin/python3` (stdlib only), repository at `/opt/battlebuddy`, writable
-StateDirectory `/var/lib/battlebuddy`, ten-minute timer, eight-minute job cap.
+StateDirectory `/var/lib/battlebuddy-globe`, ten-minute timer, eight-minute job cap.
 Confirm actual checkout/Python locations and runtime account before installing.
 The service is sandboxed, cannot write the repo, and writes world-readable JSON
 only; do not put sensitive files in this data directory.
@@ -62,7 +62,7 @@ The deployment owner should, after review and authorization:
    has been run on production.
 3. Point the app's `GLOBE_EVENTS_PATH` at the output (also the default). If the app
    runs in Docker, mount the **data directory** read-only at
-   `/var/lib/battlebuddy/data`; the app exposes only its exact JSON file, never
+   `/var/lib/battlebuddy-globe/data`; the app exposes only its exact JSON file, never
    directory contents. Keep the fetcher as a host service. Confirm app user can
    read it and directory traversal works.
 4. Replace the directory alias described below; validate `nginx -t` before
