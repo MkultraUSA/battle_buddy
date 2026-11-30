@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh California globe feeds every ten minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=bb-globe-fetch.service
+
+[Install]
+WantedBy=timers.target

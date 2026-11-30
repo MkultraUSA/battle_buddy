@@ -1,0 +1,20 @@
+[Unit]
+Description=California globe public-feed snapshot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=battlebuddy-globe
+Group=battlebuddy-globe
+StateDirectory=battlebuddy
+StateDirectoryMode=0755
+WorkingDirectory=/opt/battlebuddy
+ExecStart=/usr/bin/python3 /opt/battlebuddy/scripts/fetch_globe_events.py --output /var/lib/battlebuddy/data/globe-events.json
+TimeoutStartSec=8min
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/battlebuddy

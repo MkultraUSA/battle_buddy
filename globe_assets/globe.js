@@ -1,22 +1,18 @@
 const CATS = {
-  quake:    { label: 'Earthquake',    color: '#ffb347' },
-  storm:    { label: 'Storm / Cyclone', color: '#b07cff' },
-  flood:    { label: 'Flood',         color: '#4fa8ff' },
-  fire:     { label: 'Wildfire',      color: '#ff6b4a' },
-  volcano:  { label: 'Volcano',       color: '#ff3d5e' },
-  hack:     { label: 'Cyber Attack',  color: '#41e8c0' },
-  bank:     { label: 'Bank Outage',   color: '#f7c948' },
-  wave:     { label: 'High Waves',    color: '#3dd6ff' },
-  plane:    { label: 'Plane Crash',   color: '#ff4fd8' },
-  ship:     { label: 'Ship Crash',    color: '#2ee6a8' },
-  plantfire:{ label: 'Plant Fire',    color: '#ff8a3d' },
-  chemical: { label: 'Chemical Spill', color: '#c8f04a' },
-  drought:  { label: 'Drought',       color: '#d9c36a' },
+  quake: { label: 'Earthquake (size = magnitude)', color: '#ffb347' },
+  wave: { label: 'Surf / coastal hazard', color: '#3dd6ff' },
+  flood: { label: 'Flood', color: '#4fa8ff' },
+  winter: { label: 'Winter storm', color: '#b07cff' },
+  wind: { label: 'Wind / severe weather', color: '#e6ddff' },
+  fire_weather: { label: 'Fire weather', color: '#f7c948' },
+  heat: { label: 'Heat', color: '#ff4fd8' },
+  fire: { label: 'Wildfire', color: '#ff6b4a' },
 };
-const enabled = Object.fromEntries(Object.keys(CATS).map(k => [k, true]));
+const SOURCES = { usgs: 'USGS earthquakes', nws: 'NWS CA alerts', wfigs: 'NIFC / WFIGS wildfires' };
+const enabled = Object.fromEntries(Object.keys(SOURCES).map(k => [k, true]));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => { const s = String(u || ''); return /^(https?:)?\/\//i.test(s) ? s.replace(/"/g, '%22') : '#'; };
-let spinning = true;
+let spinning = false;
 const globeEl = document.getElementById('globe');
 
 const globe = Globe({ animateIn: false })(globeEl)
@@ -26,7 +22,7 @@ const globe = Globe({ animateIn: false })(globeEl)
   .backgroundColor('rgba(5,7,13,1)')
   .atmosphereColor('#4a7fc9')
   .atmosphereAltitude(0.18)
-  .pointOfView({ lat: 22, lng: -30, altitude: 2.4 });
+  .pointOfView({ lat: 37, lng: -119.5, altitude: 1.1 });
 
 // Measure the content area, including after the navigation wraps on mobile.
 const resizeGlobe = () => {
@@ -35,7 +31,7 @@ const resizeGlobe = () => {
 new ResizeObserver(resizeGlobe).observe(globeEl);
 resizeGlobe();
 
-globe.controls().autoRotate = true;
+globe.controls().autoRotate = false;
 globe.controls().autoRotateSpeed = 0.35;
 globe.controls().enableDamping = true;
 
@@ -47,33 +43,30 @@ document.getElementById('spin').onclick = () => {
 
 
 function showFilters(events) {
-  const counts = {};
-  events.forEach(e => counts[e.category] = (counts[e.category] || 0) + 1);
   const box = document.getElementById('filters');
   box.innerHTML = '';
-  Object.keys(CATS).forEach(k => {
-    if (!counts[k]) return;
-    const row = document.createElement('div');
+  Object.entries(SOURCES).forEach(([key, label]) => {
+    const row = document.createElement('label');
     row.className = 'catrow';
-    row.innerHTML = `<input type="checkbox" checked data-cat="${k}">
-      <div class="dot" style="background:${CATS[k].color};color:${CATS[k].color}"></div>
-      <span>${CATS[k].label}</span><div class="count">${counts[k]}</div>`;
+    row.innerHTML = `<input type="checkbox" ${enabled[key] ? 'checked' : ''}> <span>${label}</span><span class="count">${events.filter(e => e.source === key).length}</span>`;
     row.querySelector('input').onchange = ev => {
-      enabled[k] = ev.target.checked;
-      refreshPins(events);
+      enabled[key] = ev.target.checked;
+      refreshPins(allEvents);
     };
     box.appendChild(row);
   });
+  document.getElementById('legend').innerHTML = Object.values(CATS).map(c =>
+    `<div class="catrow"><span class="dot" style="background:${c.color}"></span><span>${c.label}</span></div>`).join('');
 }
 
 let allEvents = [];
 function refreshPins(events) {
-  const shown = events.filter(e => enabled[e.category]);
+  const shown = events.filter(e => enabled[e.source]);
   globe.pointsData(shown)
     .pointLat(d => +d.lat)
     .pointLng(d => +d.lon)
     .pointAltitude(d => 0.012)
-    .pointRadius(d => (String(d.severity || '').length >= 6 ? 0.42 : 0.3))
+    .pointRadius(d => d.category === 'quake' ? Math.max(0.05, Math.min(0.65, (Number(d.magnitude) + 1) * 0.065)) : 0.12)
     .pointColor(d => (CATS[d.category] || {}).color || '#ffffff')
     .pointLabel(d => esc((CATS[d.category] || {}).label + ': ' + d.title));
   buildEventList(shown);
@@ -88,7 +81,7 @@ function showCallout(d) {
     <h2>${esc(d.title)}</h2>
     <div class="desc">${esc(d.summary || '')}</div>
     <div class="coords">📍 ${(+d.lat).toFixed(2)}, ${(+d.lon).toFixed(2)}</div>
-    <div class="meta">${t ? '🕒 ' + t + '<br>' : ''}source: ${esc(d.source)}
+    <div class="meta">${t ? '🕒 ' + t + '<br>' : ''}source: ${esc(SOURCES[d.source] || d.source)}${d.expires ? '<br>expires: ' + esc(new Date(d.expires).toLocaleString()) : ''}
     ${d.url ? `<br><a href="${safeUrl(d.url)}" target="_blank" rel="noopener">read the original →</a>` : ''}</div>`;
   document.getElementById('callout').style.display = 'block';
 }
@@ -123,62 +116,42 @@ document.addEventListener('click', ev => {
 });
 document.getElementById('close').onclick = () => document.getElementById('callout').style.display = 'none';
 
-function buildTotal(hist) {
-  const w = 220, h = 46, pad = 3;
-  if (!hist.length) return;
-  const max = Math.max(1, ...hist.map(d => d.total));
-  const x = i => pad + i * (w - 2 * pad) / Math.max(1, hist.length - 1);
-  const y = c => h - pad - (c / max) * (h - 2 * pad - 4);
-  let line = `M ${x(0)} ${y(hist[0].total)}`;
-  for (let i = 1; i < hist.length; i++) {
-    const mx = (x(i - 1) + x(i)) / 2;
-    line += ` Q ${x(i - 1)} ${y(hist[i - 1].total)} ${mx} ${(y(hist[i - 1].total) + y(hist[i].total)) / 2} T ${x(i)} ${y(hist[i].total)}`;
-  }
-  const area = line + ` L ${x(hist.length - 1)} ${h - pad} L ${x(0)} ${h - pad} Z`;
-  const svg = document.getElementById('spark2svg');
-  svg.innerHTML = `<path d="${area}" fill="rgba(120,232,180,0.14)"></path>
-    <path d="${line}" fill="none" stroke="#41e8c0" stroke-width="1.6" stroke-linejoin="round"></path>
-    <circle cx="${x(hist.length - 1)}" cy="${y(hist[hist.length - 1].total)}" r="2.4" fill="#41e8c0"></circle>`;
-}
-
-function buildSpark(events) {
-  const DAYS = 14;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const buckets = Array(DAYS).fill(0);
-  events.forEach(e => {
-    if (!e.time) return;
-    const t = new Date(e.time);
-    if (isNaN(t)) return;
-    const day = Math.floor((today - new Date(t.getFullYear(), t.getMonth(), t.getDate())) / 86400000);
-    if (day >= 0 && day < DAYS) buckets[DAYS - 1 - day] += 1;
+let sourceStatus = {};
+let loadFailed = false;
+function updateFreshness() {
+  const stale = Object.keys(SOURCES).filter(key => {
+    const t = Date.parse(sourceStatus[key]?.fetched_at);
+    return !Number.isFinite(t) || Date.now() - t > 2 * 3600000 || t > Date.now() + 300000;
   });
-  const w = 220, h = 46, pad = 3;
-  const max = Math.max(1, ...buckets);
-  const x = i => pad + i * (w - 2 * pad) / (DAYS - 1);
-  const y = c => h - pad - (c / max) * (h - 2 * pad - 4);
-  let line = `M ${x(0)} ${y(buckets[0])}`;
-  for (let i = 1; i < DAYS; i++) {
-    const mx = (x(i - 1) + x(i)) / 2;
-    line += ` Q ${x(i - 1)} ${y(buckets[i - 1])} ${mx} ${(y(buckets[i - 1]) + y(buckets[i])) / 2} T ${x(i)} ${y(buckets[i])}`;
-  }
-  const area = line + ` L ${x(DAYS - 1)} ${h - pad} L ${x(0)} ${h - pad} Z`;
-  const svg = document.getElementById('sparksvg');
-  svg.innerHTML = `<path d="${area}" fill="rgba(159,195,255,0.16)"></path>
-    <path d="${line}" fill="none" stroke="#9fc3ff" stroke-width="1.6" stroke-linejoin="round"></path>
-    <circle cx="${x(DAYS - 1)}" cy="${y(buckets[DAYS - 1])}" r="2.4" fill="#9fc3ff"></circle>`;
+  const banner = document.getElementById('stale');
+  banner.hidden = stale.length === 0 && !loadFailed;
+  banner.textContent = loadFailed ? 'Data refresh unavailable. Last loaded reports shown; check official sources.' : stale.length ? 'Stale or unavailable data: ' + stale.map(k => SOURCES[k]).join(', ') + '. Last known reports shown; check official sources.' : '';
+  document.getElementById('source-times').textContent = Object.keys(SOURCES).map(k =>
+    SOURCES[k] + ': ' + (sourceStatus[k]?.fetched_at ? new Date(sourceStatus[k].fetched_at).toLocaleString() : 'never fetched') +
+    (sourceStatus[k]?.error ? ' (latest fetch failed)' : '')).join(' · ');
 }
-
-fetch('/globe/events.json', { cache: 'no-store' }).then(r => {
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return r.json();
-}).then(d => {
-  allEvents = d.events;
-  showFilters(allEvents);
-  refreshPins(allEvents);
-  buildSpark(allEvents);
-  buildTotal(d.history || []);
-  document.getElementById('updated').textContent =
-    d.count + ' active events · updated ' + new Date(d.updated).toLocaleString();
-}).catch(err => {
-  document.getElementById('updated').textContent = 'failed to load events: ' + err;
-});
+async function loadEvents() {
+  try {
+    const r = await fetch('/globe/events.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (!Array.isArray(d.events) || !d.sources) throw new Error('Invalid feed');
+    loadFailed = false;
+    allEvents = d.events;
+    sourceStatus = d.sources;
+    showFilters(allEvents);
+    refreshPins(allEvents);
+    document.getElementById('updated').textContent = allEvents.length + ' reports · snapshot ' + new Date(d.updated).toLocaleString();
+    updateFreshness();
+  } catch (err) {
+    loadFailed = true;
+    document.getElementById('updated').textContent = 'Could not refresh reports: ' + err;
+    // A failed page refresh must remain visible even if the prior snapshot is young.
+    const banner = document.getElementById('stale');
+    banner.hidden = false;
+    banner.textContent = 'Data refresh unavailable. Last loaded reports shown; check official sources.';
+  }
+}
+loadEvents();
+setInterval(loadEvents, 5 * 60000); // Only our JSON snapshot; no browser requests to upstream feeds.
+setInterval(updateFreshness, 60000);

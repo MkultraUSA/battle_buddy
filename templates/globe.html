@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Disaster Globe — live world events</title>
+<title>California Disaster Globe</title>
 <style>
   :root {
     --bg: #05070d;
@@ -30,6 +30,7 @@
   .count { margin-left: auto; font-size: 11px; color: var(--dim); }
   #updated { font-size: 10.5px; color: var(--dim); margin-top: 10px; }
   #spin { margin-top: 10px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+  #stale { color: #ffe29a; border: 1px solid #b5842d; padding: 8px; margin: 8px 0; font-size: 12px; }
   #spin:hover { color: #9fc3ff; }
   #eventlist { margin-top: 10px; }
   #eventlist summary { cursor: pointer; color: #9fc3ff; font-size: 12px; padding: 4px 0; user-select: none; }
@@ -95,25 +96,21 @@
 <div id="globe"></div>
 <div id="hud">
   <h1>Disaster Globe</h1>
-  <div class="sub">live world events, polled from public feeds</div>
-  <div id="filters"></div>
-  <div id="spin">⟳ auto-rotate: on</div>
+  <div class="sub">California reports · scheduled public feeds</div>
+  <div id="stale" role="status">Checking source freshness…</div>
+  <div id="filters" aria-label="Source layers"></div>
+  <button id="spin" type="button">⟳ auto-rotate: off</button>
   <details id="eventlist">
     <summary>▾ all events (<span class="cnt">0</span>)</summary>
     <div id="evrows"></div>
   </details>
-  <div id="spark">
-    <div class="sparklabel">events per day — last 14 days</div>
-    <svg id="sparksvg" width="220" height="46" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
-  </div>
-  <div id="spark2">
-    <div class="sparklabel">systems reported down — running total</div>
-    <svg id="spark2svg" width="220" height="46" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
-  </div>
+  <details open><summary>Legend</summary><div id="legend"></div></details>
+  <p class="sub">Alert markers approximate affected areas. Feeds may lag conditions; follow official instructions.</p>
+  <div id="source-times" class="sub"></div>
   <div id="updated">loading…</div>
 </div>
 <div id="callout">
-  <div id="close">✕</div>
+  <button id="close" type="button" aria-label="Close event details">✕</button>
   <div id="c-body"></div>
 </div>
 </main>
