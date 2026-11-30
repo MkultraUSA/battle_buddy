@@ -22,8 +22,8 @@ const enabled = Object.fromEntries(Object.keys(SOURCES).map(k => [k, true]));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => { const s = String(u || ''); return /^(https?:)?\/\//i.test(s) ? s.replace(/"/g, '%22') : '#'; };
 let spinning = false;
-let worldEnabled = false;
-let worldCamera = false;
+let worldEnabled = true;
+let worldCamera = true;
 const globeEl = document.getElementById('globe');
 
 const globe = Globe({ animateIn: false })(globeEl)
@@ -33,7 +33,7 @@ const globe = Globe({ animateIn: false })(globeEl)
   .backgroundColor('rgba(5,7,13,1)')
   .atmosphereColor('#4a7fc9')
   .atmosphereAltitude(0.18)
-  .pointOfView({ lat: 37, lng: -119.5, altitude: 1.1 });
+  .pointOfView({ lat: 20, lng: 0, altitude: 2.5 });
 
 // Measure the content area, including after the navigation wraps on mobile.
 const resizeGlobe = () => {
