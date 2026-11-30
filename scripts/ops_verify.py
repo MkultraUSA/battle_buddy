@@ -309,10 +309,13 @@ def main():
              str(m.get("battlebuddy_active_incidents")))
         seed_error = m.get("battlebuddy_homicides_seed_error", 0)
         gate("homicide seed readable", not seed_error, f"error={seed_error:.0f}")
+        # Source check, not incident age: a quiet stretch must not fail the gate.
+        src_age = m.get('battlebuddy_poller_last_success_age_seconds{poller="apd_news"}', -1)
         newest = m.get("battlebuddy_homicides_seed_newest_ts", 0)
-        gate("homicide data fresh (<14d)",
-             (now - newest) < 14 * 86400 if newest else False,
-             f"age={(now - newest) / 86400:.1f}d" if newest else "missing")
+        incident = f"{(now - newest) / 86400:.1f}d" if newest else "missing"
+        gate("homicide source checked (<2h)",
+             bool(newest) and 0 <= src_age < 2 * 3600,
+             f"last_success_age={src_age:.0f}s newest_incident_age={incident}")
 
     # 3. Pipeline alive + merge engine sane (last 60 min of DB truth)
     try:
