@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disaster Globe — live world events</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: rgba(10, 14, 24, 0.88);
+    --edge: rgba(120, 160, 220, 0.25);
+    --text: #dce6f5;
+    --dim: #7d8ca6;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  #globe { position: absolute; inset: 0; }
+  #hud {
+    position: absolute; top: 18px; left: 18px; z-index: 10;
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 12px;
+    padding: 14px 16px; width: 250px; backdrop-filter: blur(6px);
+  }
+  #hud h1 { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #9fc3ff; margin-bottom: 2px; }
+  #hud .sub { font-size: 11px; color: var(--dim); margin-bottom: 10px; }
+  .catrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; user-select: none; }
+  .catrow input { accent-color: #9fc3ff; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 6px currentColor; }
+  .catrow span { font-size: 12.5px; }
+  .count { margin-left: auto; font-size: 11px; color: var(--dim); }
+  #updated { font-size: 10.5px; color: var(--dim); margin-top: 10px; }
+  #spin { margin-top: 10px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+  #spin:hover { color: #9fc3ff; }
+  #eventlist { margin-top: 10px; }
+  #eventlist summary { cursor: pointer; color: #9fc3ff; font-size: 12px; padding: 4px 0; user-select: none; }
+  #eventlist summary:hover { color: var(--text); }
+  #spark { margin-top: 10px; }
+  .sparklabel { font-size: 10.5px; color: var(--dim); margin-bottom: 2px; }
+  #sparksvg { display: block; width: 100%; height: 46px; }
+  #spark2svg { display: block; width: 100%; height: 46px; }
+  #evrows { max-height: 250px; overflow-y: auto; margin-top: 4px; }
+  .evrow { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  .evrow:hover { background: rgba(120,160,220,0.14); }
+  .evrow .dot { width: 8px; height: 8px; }
+  .evtitle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+  .srclink { color: var(--dim); text-decoration: none; font-size: 11px; padding: 0 4px; flex: none; }
+  .srclink:hover { color: #9fc3ff; }
+  .evrow.sel { background: rgba(120,160,220,0.18); }
+  #callout {
+    position: absolute; right: 18px; top: 18px; bottom: 18px; width: 340px; z-index: 10;
+    background: var(--panel); border: 1px solid var(--edge); border-radius: 12px;
+    padding: 18px; backdrop-filter: blur(6px); overflow-y: auto; display: none;
+  }
+  #callout .badge { display: inline-block; font-size: 10.5px; letter-spacing: 1.5px;
+    text-transform: uppercase; padding: 3px 9px; border-radius: 20px; margin-bottom: 10px; }
+  #callout h2 { font-size: 17px; line-height: 1.35; margin-bottom: 10px; }
+  #callout .desc { font-size: 13.5px; line-height: 1.55; color: #b9c6da; white-space: pre-wrap; }
+  #callout .meta { font-size: 11px; color: var(--dim); margin-top: 14px; line-height: 1.7; }
+  #callout a { color: #9fc3ff; }
+  #callout .coords { font-size: 11px; color: var(--dim); margin-top: 6px; }
+  #close { position: absolute; top: 10px; right: 14px; font-size: 18px; cursor: pointer; color: var(--dim); }
+  #close:hover { color: var(--text); }
+  .pin { border-radius: 50%; cursor: pointer; border: 1.5px solid rgba(255,255,255,0.55); }
+  @media (max-width: 760px) { #callout { left: 18px; width: auto; } }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+  #topbar { flex: none; position: relative; z-index: 20; background: #0f1729;
+    border-bottom: 1px solid #1e3a5f; padding: 10px 20px; display: flex;
+    align-items: center; gap: 16px; flex-wrap: wrap; }
+  #topbar .logo { font-size: 1.1rem; font-weight: 700; color: #3b82f6; letter-spacing: 3px; }
+  #topbar .tagline { font-size: 0.75rem; color: #64748b; }
+  #topbar .nav { margin-left: auto; display: flex; gap: 12px 16px; flex-wrap: wrap; }
+  #topbar .nav a { color: #94a3b8; text-decoration: none; font-size: 0.8rem; }
+  #topbar .nav a:hover, #topbar .nav a.active { color: #3b82f6; }
+  #topbar .nav a:focus-visible { outline: 2px solid #9fc3ff; outline-offset: 4px; }
+  #globe-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  #hud { max-height: calc(100% - 36px); max-width: calc(100% - 36px); overflow-y: auto; }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <span class="logo">&#9652; BATTLE BUDDY</span>
+  <span class="tagline">Austin Metro — Real-Time Public Safety Intelligence</span>
+  <nav class="nav" aria-label="Site navigation">
+    <a href="/public">Live Map</a>
+    <a href="/public/aircraft">Aircraft</a>
+    <a href="/public/homicides">Homicide Map</a>
+    <a href="/globe/" class="active" aria-current="page">Disaster Globe</a>
+    <a href="/public/feed">Live Feed</a>
+    <a href="/public/about">About</a>
+    <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener">📊 Stats</a>
+    <a href="/tip">Submit Tip</a>
+  </nav>
+</div>
+<main id="globe-stage" aria-label="Disaster globe">
+<div id="globe"></div>
+<div id="hud">
+  <h1>Disaster Globe</h1>
+  <div class="sub">live world events, polled from public feeds</div>
+  <div id="filters"></div>
+  <div id="spin">⟳ auto-rotate: on</div>
+  <details id="eventlist">
+    <summary>▾ all events (<span class="cnt">0</span>)</summary>
+    <div id="evrows"></div>
+  </details>
+  <div id="spark">
+    <div class="sparklabel">events per day — last 14 days</div>
+    <svg id="sparksvg" width="220" height="46" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
+  </div>
+  <div id="spark2">
+    <div class="sparklabel">systems reported down — running total</div>
+    <svg id="spark2svg" width="220" height="46" viewBox="0 0 220 46" preserveAspectRatio="none"></svg>
+  </div>
+  <div id="updated">loading…</div>
+</div>
+<div id="callout">
+  <div id="close">✕</div>
+  <div id="c-body"></div>
+</div>
+</main>
+<script src="/globe/vendor/globe.gl.min.js"></script>
+<script src="/globe/globe.js" defer></script>
+</body>
+</html>

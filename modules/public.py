@@ -6,12 +6,14 @@ audio_receiver.py.
 """
 
 import logging
+import os
 import re
 import sqlite3
 import time
 from datetime import datetime
+from pathlib import Path
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, abort, jsonify, render_template, send_file, send_from_directory
 
 from modules.config import DB_PATH
 
@@ -1289,3 +1291,39 @@ def public_homicides():
 @public_bp.route("/public/about")
 def public_about():
     return PUBLIC_ABOUT_HTML
+
+
+# Globe code/assets are tracked; the poller and its mutable data remain outside
+# the repository. Never expose the poller's directory as a static directory.
+_GLOBE_ASSETS = Path(__file__).resolve().parent.parent / "globe_assets"
+_GLOBE_VENDOR_FILES = frozenset({
+    "globe.gl.min.js", "earth-night.jpg", "earth-topology.png", "night-sky.png",
+})
+
+
+@public_bp.route("/globe/")
+def disaster_globe():
+    return render_template("globe.html")
+
+
+@public_bp.route("/globe/globe.js")
+def disaster_globe_script():
+    return send_from_directory(_GLOBE_ASSETS, "globe.js")
+
+
+@public_bp.route("/globe/vendor/<path:filename>")
+def disaster_globe_vendor(filename):
+    if filename not in _GLOBE_VENDOR_FILES:
+        abort(404)
+    return send_from_directory(_GLOBE_ASSETS / "vendor", filename)
+
+
+@public_bp.route("/globe/events.json")
+def disaster_globe_events():
+    # nginx may instead serve this exact JSON file directly (see deployment note).
+    path = Path(os.environ.get("GLOBE_EVENTS_PATH", "/var/www/disaster-globe/events.json"))
+    if not path.is_file():
+        abort(503, description="Globe event data is unavailable")
+    response = send_file(path, mimetype="application/json", conditional=False)
+    response.headers["Cache-Control"] = "no-store"
+    return response
