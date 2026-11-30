@@ -159,6 +159,21 @@ jobs:
           key: ${{ secrets.VPS_SSH_KEY }}
           script: |
             cd /opt/battlebuddy
+            # The apd_news poller keeps its last-success time in memory, so the
+            # age metric is -1 right after a restart. Wait (up to 15 min, three
+            # 300 s poll intervals) for the first success, then run the gates.
+            WAITED=0
+            for i in $(seq 1 30); do
+              AGE=$(curl -s http://127.0.0.1:9001/metrics \
+                | awk '/^battlebuddy_poller_last_success_age_seconds\{poller="apd_news"\}/ {print $NF}')
+              if [ -n "$AGE" ] && awk -v v="$AGE" 'BEGIN { exit !(v >= 0) }'; then
+                echo "apd_news first success recorded (age ${AGE}s)"
+                break
+              fi
+              WAITED=1
+              echo "waiting for apd_news first success ($i/30)..."
+              sleep 30
+            done
             ./venv/bin/python scripts/ops_verify.py 2>&1 | tee /tmp/ops_verify.txt
             test ${PIPESTATUS[0]} -eq 0
 
