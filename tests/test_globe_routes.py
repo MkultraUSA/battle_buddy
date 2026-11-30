@@ -59,8 +59,8 @@ def test_pollers_json_is_fresh_and_separate(client, tmp_path):
 
 
 @pytest.mark.parametrize("path", [
-    "disasters.db", "poller.py", "index.html", "unknown.json",
-    "vendor/disasters.db", "vendor/poller.py", "vendor/../events.json",
+    "disasters.db", "poller.py", "poller.log", "index.html", "unknown.json",
+    "vendor/disasters.db", "vendor/poller.py", "vendor/poller.log", "vendor/../events.json",
     "vendor/%2e%2e/poller.py", "vendor/earth-night.jpg/../../poller.py",
 ])
 def test_globe_does_not_expose_poller_directory(client, path):

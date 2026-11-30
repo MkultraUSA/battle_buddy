@@ -1,4 +1,7 @@
 const CATS = {
+  outage: { label: 'Bank / network outage report', color: '#ffee58' },
+  cyber: { label: 'Cyber / breach report', color: '#ff5f9e' },
+  world_news: { label: 'World news (approximate location)', color: '#a8e6cf' },
   quake: { label: 'Earthquake (size = magnitude)', color: '#ffb347' },
   wave: { label: 'Surf / coastal hazard', color: '#3dd6ff' },
   buoy: { label: 'Buoy wave height', color: '#46e0bc' },
@@ -13,11 +16,30 @@ const CATS = {
   drought: { label: 'Drought', color: '#d8be75' },
   fire: { label: 'Wildfire', color: '#ff6b4a' },
 };
-const SOURCES = { usgs: 'USGS earthquakes', nws: 'NWS CA alerts', wfigs: 'NIFC / WFIGS wildfires', ndbc: 'NOAA NDBC buoy waves' };
+const SOURCES = { usgs: 'USGS earthquakes', nws: 'NWS CA alerts', wfigs: 'NIFC / WFIGS wildfires', ndbc: 'NOAA NDBC buoy waves', outage: 'Bank / network outages (news)', cyber: 'Hacks / breaches (news)', world_news: 'BBC World news' };
 const WORLD_SOURCES = { usgs_world: 'USGS worldwide quakes', gdacs: 'GDACS current events' };
 const ALERT_COLORS = { green: '#52d273', orange: '#ffa638', red: '#ff4545' };
 const eventColor = d => d.source === 'gdacs' ? ALERT_COLORS[d.alert_level] || '#ffffff' : (CATS[d.category] || {}).color || '#ffffff';
-const STATUS_SOURCES = { ...SOURCES, ...WORLD_SOURCES, cpc: 'NOAA CPC ENSO' };
+const NEWS_SOURCES = {
+  bank_chase: "Google News · Chase",
+  bank_bank_of_america: "Google News · Bank of America",
+  bank_wells_fargo: "Google News · Wells Fargo",
+  bank_citibank: "Google News · Citibank",
+  bank_capital_one: "Google News · Capital One",
+  bank_us_bank: "Google News · US Bank",
+  bank_pnc: "Google News · PNC",
+  bank_truist: "Google News · Truist",
+  bank_charles_schwab: "Google News · Charles Schwab",
+  bank_fidelity: "Google News · Fidelity",
+  bank_zelle: "Google News · Zelle",
+  bank_paypal: "Google News · PayPal",
+  bank_cash_app: "Google News · Cash App",
+  hackernews: "The Hacker News",
+  bleeping: "BleepingComputer",
+  bbc: "BBC World",
+};
+const STATUS_SOURCES = { ...Object.fromEntries(Object.entries(SOURCES).filter(([k]) => !['outage', 'cyber', 'world_news'].includes(k))), ...WORLD_SOURCES, ...NEWS_SOURCES, cpc: 'NOAA CPC ENSO' };
+const layerFor = e => NEWS_SOURCES[e.source] ? e.category : e.source;
 const enabled = Object.fromEntries(Object.keys(SOURCES).map(k => [k, true]));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => { const s = String(u || ''); return /^(https?:)?\/\//i.test(s) ? s.replace(/"/g, '%22') : '#'; };
@@ -65,7 +87,7 @@ document.getElementById('camera').onclick = () => {
 };
 
 function visibleEvents(events) {
-  const candidates = events.filter(e => (WORLD_SOURCES[e.source] ? worldEnabled : enabled[e.source]) && currentObservation(e));
+  const candidates = events.filter(e => (WORLD_SOURCES[e.source] ? worldEnabled : enabled[layerFor(e)]) && currentObservation(e));
   const usgsIds = new Set(candidates.filter(e => e.source === 'usgs' || e.source === 'usgs_world').map(e => e.id));
   const seen = new Set();
   return candidates.filter(e => {
@@ -78,6 +100,10 @@ function visibleEvents(events) {
 
 function currentObservation(e) {
   const t = Date.parse(e.time);
+  if (NEWS_SOURCES[e.source]) {
+    const maxAge = e.category === 'outage' ? 48 * 3600000 : 7 * 86400000;
+    return Number.isFinite(t) && Date.now() - t <= maxAge && t <= Date.now() + 300000;
+  }
   return e.source !== 'ndbc' || (Number.isFinite(t) && Date.now() - t <= 3 * 3600000 && t <= Date.now() + 300000);
 }
 
@@ -87,7 +113,7 @@ function showFilters(events) {
   Object.entries(SOURCES).forEach(([key, label]) => {
     const row = document.createElement('label');
     row.className = 'catrow';
-    row.innerHTML = `<input type="checkbox" ${enabled[key] ? 'checked' : ''}> <span>${label}</span><span class="count">${events.filter(e => e.source === key && currentObservation(e)).length}</span>`;
+    row.innerHTML = `<input type="checkbox" ${enabled[key] ? 'checked' : ''}> <span>${label}</span><span class="count">${new Set(events.filter(e => layerFor(e) === key && currentObservation(e)).map(e => e.id)).size}</span>`;
     row.querySelector('input').onchange = ev => {
       enabled[key] = ev.target.checked;
       refreshPins(allEvents);
@@ -161,7 +187,7 @@ let loadFailed = false;
 function updateFreshness() {
   const stale = Object.keys(STATUS_SOURCES).filter(key => {
     const t = Date.parse(sourceStatus[key]?.fetched_at);
-    return !Number.isFinite(t) || Date.now() - t > 2 * 3600000 || t > Date.now() + 300000;
+    return sourceStatus[key]?.error || !Number.isFinite(t) || Date.now() - t > 2 * 3600000 || t > Date.now() + 300000;
   });
   const banner = document.getElementById('stale');
   banner.hidden = stale.length === 0 && !loadFailed;
