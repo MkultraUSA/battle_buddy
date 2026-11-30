@@ -207,3 +207,83 @@ def test_shared_transport_timeout_accept_and_size_limit(monkeypatch):
     monkeypatch.setattr(g.urllib.request, 'urlopen', open_request)
     with pytest.raises(ValueError, match='size limit'):
         g.get_text(g.NDBC)
+
+
+def test_world_usgs_feeds_global_and_id_dedup(monkeypatch):
+    calls = []
+    def get(url):
+        calls.append(url)
+        return {'features': [dict(id='global', geometry={'coordinates': [140, -5]},
+            properties=dict(mag=6.1, time=1000, title='World quake'))]}
+    monkeypatch.setattr(g, 'get_json', get)
+    rows = g.world_earthquakes()
+    assert len(rows) == 1 and rows[0]['source'] == 'usgs_world'
+    assert rows[0]['magnitude'] == 6.1 and rows[0]['lon'] == 140
+    assert calls == [g.USGS + x + '.geojson' for x in ('significant_week', '4.5_day')]
+
+
+def gdacs_item(kind='EQ', event_id='1', alert='Red', current='true', modified='Mon, 30 Nov 2026 15:00:00 GMT'):
+    return f'''<item><title>Test {kind}</title><description>Report</description><link>https://www.gdacs.org/report</link>
+      <g:eventtype>{kind}</g:eventtype><g:eventid>{event_id}</g:eventid><g:iscurrent>{current}</g:iscurrent>
+      <g:alertlevel>{alert}</g:alertlevel><g:fromdate>Mon, 30 Nov 2026 14:00:00 GMT</g:fromdate>
+      <g:datemodified>{modified}</g:datemodified><geo:Point><geo:lat>16</geo:lat><geo:long>-93</geo:long></geo:Point>
+      <g:severity value="6.8" unit="M"/></item>'''
+
+
+def gdacs_rss(items):
+    return '<rss xmlns:g="http://www.gdacs.org" xmlns:geo="http://www.w3.org/2003/01/geo/wgs84_pos#"><channel>' + items + '</channel></rss>'
+
+
+def test_gdacs_all_six_types_current_alerts_and_newest_episode(monkeypatch):
+    body = gdacs_rss(''.join(gdacs_item(k, k, alert=a) for k, a in
+        [('EQ', 'Red'), ('TC', 'Orange'), ('FL', 'Green'), ('VO', 'Red'), ('DR', 'Orange'), ('WF', 'Green')]) +
+        gdacs_item('EQ', 'old', current='false') + gdacs_item('XX', 'unknown') +
+        gdacs_item('EQ', 'EQ', alert='Green', modified='Mon, 30 Nov 2026 13:00:00 GMT'))
+    monkeypatch.setattr(g, 'get_text', lambda *args: body)
+    rows = g.gdacs()
+    assert len(rows) == 6
+    assert [e['category'] for e in rows] == ['quake', 'cyclone', 'flood', 'volcano', 'drought', 'fire']
+    assert rows[0]['alert_level'] == 'red' and rows[0]['magnitude'] == 6.8
+    assert rows[0]['time'] == '2026-11-30T14:00:00+00:00'
+    assert rows[1]['magnitude'] is None
+
+
+@pytest.mark.parametrize('body', ['<html/>', '<rss><channel>', '<!DOCTYPE rss><rss><channel/></rss>',
+    gdacs_rss(gdacs_item(alert='unknown')), gdacs_rss(gdacs_item().replace('<geo:lat>16', '<geo:lat>nan'))])
+def test_invalid_gdacs_response_fails(monkeypatch, body):
+    monkeypatch.setattr(g, 'get_text', lambda *args: body)
+    with pytest.raises((ValueError, g.ET.ParseError)):
+        g.gdacs()
+
+
+@pytest.mark.parametrize('lon,lat,time,mag,duplicate', [
+    (-93.1,16.1,'2026-11-30T14:01:00Z',6.9,True),
+    (-80,16,'2026-11-30T14:01:00Z',6.8,False),
+    (-93,16,'2026-11-30T15:00:00Z',6.8,False),
+    (-93,16,'2026-11-30T14:00:00Z',4,False),
+    (179.9,16,'2026-11-30T14:00:00Z',6.8,True)])
+def test_quake_dedup_time_distance_magnitude_and_dateline(lon,lat,time,mag,duplicate):
+    gd = dict(id='gdacs:EQ:1', source='gdacs', category='quake', lon=-179.9 if lon==179.9 else -93,
+              lat=16, time='2026-11-30T14:00:00Z', magnitude=6.8)
+    us = dict(id='usgs:1', source='usgs_world', category='quake', lon=lon, lat=lat, time=time, magnitude=mag)
+    assert len(g.mark_quake_duplicates([gd,us])) == 2  # retain independent source data
+    assert ('duplicate_of' in gd) is duplicate
+    g.mark_quake_duplicates([gd])
+    assert 'duplicate_of' not in gd
+
+
+def test_world_partial_failure_keeps_both_sources_and_fetch_times(tmp_path):
+    path = tmp_path / 'world.json'
+    original = {'events': [dict(id=k, source=k) for k in ('usgs_world','gdacs')],
+        'sources': {k: {'fetched_at': '2020-01-01T00:00:00Z'} for k in ('usgs_world','gdacs')}}
+    path.write_text(json.dumps(original))
+    def fail():
+        raise TimeoutError()
+    assert not g.refresh(path, {'usgs': lambda: [], 'usgs_world': fail, 'gdacs': fail})
+    result = json.loads(path.read_text())
+    assert result['events'] == original['events']
+    for key in ('usgs_world','gdacs'):
+        assert result['sources'][key]['fetched_at'] == original['sources'][key]['fetched_at']
+        assert result['sources'][key]['error'] == 'TimeoutError'
+    assert g.refresh(path, {'usgs_world': lambda: [], 'gdacs': lambda: []})
+    assert json.loads(path.read_text())['events'] == []

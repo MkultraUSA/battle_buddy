@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>California Disaster Globe</title>
+<title>California & World Disaster Globe</title>
 <style>
   :root {
     --bg: #05070d;
@@ -96,9 +96,11 @@
 <div id="globe"></div>
 <div id="hud">
   <h1>Disaster Globe</h1>
-  <div class="sub">California reports · scheduled public feeds</div>
+  <div class="sub">California detail + worldwide reports · scheduled feeds</div>
   <div id="stale" role="status">Checking source freshness…</div>
   <div id="enso-status" class="sub" role="status">ENSO: unavailable</div>
+  <label class="catrow"><input id="world-layer" type="checkbox"> World (USGS + GDACS)</label>
+  <button id="camera" type="button">Camera: California → World</button>
   <div id="filters" aria-label="Source layers"></div>
   <button id="spin" type="button">⟳ auto-rotate: off</button>
   <details id="eventlist">
@@ -106,7 +108,7 @@
     <div id="evrows"></div>
   </details>
   <details open><summary>Legend</summary><div id="legend"></div></details>
-  <p class="sub">Alert markers approximate affected areas. Buoy observations older than 3 hours are hidden. Feeds may lag conditions; follow official instructions.</p>
+  <p class="sub">Alert markers approximate affected areas. Buoy observations older than 3 hours are hidden. Worldwide GDACS alerts: green, orange, red (GDACS / European Union, CC BY 4.0). Feeds may lag conditions; follow official instructions.</p>
   <div id="source-times" class="sub"></div>
   <div id="updated">loading…</div>
 </div>
