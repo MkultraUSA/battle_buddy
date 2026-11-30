@@ -386,6 +386,7 @@ footer {
   <a href="/public" style="color:#3b82f6;text-decoration:none">Live Map</a> &nbsp;·&nbsp;
   <a href="/public/aircraft" style="color:#f59e0b;text-decoration:none">Aircraft</a> &nbsp;&middot;&nbsp;
   <a href="/public/homicides" style="color:#ef4444;text-decoration:none">Homicide Map</a> &nbsp;&middot;&nbsp;
+  <a href="/globe/" style="color:#3b82f6;text-decoration:none">Disaster Globe</a> &nbsp;&middot;&nbsp;
   <a href="/public/feed" style="color:#3b82f6;text-decoration:none">Feed</a> &nbsp;·&nbsp;
   <a href="/public/about" style="color:#3b82f6;text-decoration:none">About</a> &nbsp;·&nbsp;
   <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener" style="color:#10b981;text-decoration:none">📊 Stats</a>
@@ -474,6 +475,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; b
     <a href="/public" class="active">Live Map</a>
     <a href="/public/aircraft">Aircraft</a>
     <a href="/public/homicides">Homicide Map</a>
+    <a href="/globe/">Disaster Globe</a>
     <a href="/public/feed">Live Feed</a>
     <a href="/public/about">About</a>
     <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener">📊 Stats</a>
@@ -586,6 +588,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; b
     <a href="/public">Live Map</a>
     <a href="/public/aircraft">Aircraft</a>
     <a href="/public/homicides">Homicide Map</a>
+    <a href="/globe/">Disaster Globe</a>
     <a href="/public/feed" class="active">Live Feed</a>
     <a href="/public/about">About</a>
     <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener">📊 Stats</a>
@@ -696,6 +699,7 @@ footer a{color:#3b82f6;text-decoration:none}
     <a href="/public">Live Map</a>
     <a href="/public/aircraft">Aircraft</a>
     <a href="/public/homicides">Homicide Map</a>
+    <a href="/globe/">Disaster Globe</a>
     <a href="/public/feed">Live Feed</a>
     <a href="/public/about" class="active">About</a>
     <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener">📊 Stats</a>
@@ -1172,6 +1176,7 @@ HOMICIDE_MAP_HTML = """<!DOCTYPE html>
     <a href="/public">Live Map</a>
     <a href="/public/aircraft">Aircraft</a>
     <a href="/public/homicides" class="active">Homicide Map</a>
+    <a href="/globe/">Disaster Globe</a>
     <a href="/public/feed">Live Feed</a>
     <a href="/public/about">About</a>
     <a href="https://kevinwatkins.grafana.net/public-dashboards/235baceac1774dfe8bd12c242acbd014" target="_blank" rel="noopener">📊 Stats</a>
