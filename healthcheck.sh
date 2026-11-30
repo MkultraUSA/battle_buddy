@@ -209,31 +209,20 @@ fi
 # ── Capture Node ─────────────────────────────────────────────────────────────
 hdr "CAPTURE NODE (${PI_HOST})"
 
-if has_cmd ssh; then
-  if ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 -o BatchMode=yes "${PI_USER}@${PI_HOST}" "exit" &>/dev/null; then
-    ok "Capture node reachable"
-
-    PI_STATUS=$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "${PI_USER}@${PI_HOST}" \
-      'echo op25=$(systemctl is-active op25-multi_rx 2>/dev/null) recorder=$(systemctl is-active battlebuddy-call-recorder 2>/dev/null)' 2>/dev/null || true)
-
-    for svc in op25 recorder; do
-      VAL=$(echo "$PI_STATUS" | grep -o "${svc}=[a-z]*" | cut -d= -f2)
-      case $svc in
-        op25)      label="op25-multi_rx (P25 decoder)" ;;
-        recorder)  label="battlebuddy-call-recorder (audio → server)" ;;
-      esac
-      [ "$VAL" = "active" ] && ok "Capture node: ${label}" || warn "Capture node: ${label} is ${VAL:-unknown}"
-    done
-
-    OP25_PORT=$(ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 "${PI_USER}@${PI_HOST}" \
-      'ss -tlnp 2>/dev/null | grep -c ":8080"' 2>/dev/null || true)
-    [ "${OP25_PORT:-0}" -gt 0 ] && ok "Capture node: OP25 HTTP port 8080 listening" \
-      || warn "Capture node: OP25 port 8080 not listening"
+# Feed freshness: age of the last successful (2xx) POST /receive in the
+# battlebuddy journal — the capture node's audio feed. Replaces the old
+# capture-node SSH probe (port 22 is not reachable from this host).
+LAST_RECV_TS=$(journalctl -u "$BB_SERVICE" -o short-iso --since "-48 hours" --no-pager 2>/dev/null \
+  | grep '"POST /receive' | grep -E '" 2[0-9][0-9] ' | tail -1 | cut -d' ' -f1)
+if [ -n "$LAST_RECV_TS" ] && LAST_RECV_EPOCH=$(date -d "$LAST_RECV_TS" +%s 2>/dev/null); then
+  RECV_AGE_MIN=$(( ($(date +%s) - LAST_RECV_EPOCH) / 60 ))
+  if [ "$RECV_AGE_MIN" -lt 30 ]; then
+    ok "Capture-node feed: last POST /receive 2xx ${RECV_AGE_MIN}m ago"
   else
-    warn "Capture node unreachable; set PI_HOST/PI_USER for your deployment"
+    warn "Capture-node feed: last POST /receive 2xx is ${RECV_AGE_MIN}m old (> 30m)"
   fi
 else
-  warn "ssh not available"
+  warn "Capture-node feed: no POST /receive with 2xx in journal (last 48h)"
 fi
 
 # ── Nextcloud ────────────────────────────────────────────────────────────────
