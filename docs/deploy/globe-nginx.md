@@ -113,3 +113,12 @@ Local validation evidence and current CI are in the PR description/handoff.
 Graphify report/CLI are absent; no graph update was possible. Visual WebGL QA
 remains a reviewer check: the earlier browser access and local Chromium launch
 were blocked, so DOM-stub tests do not establish rendering quality.
+
+
+### NOAA buoy and ENSO snapshot fields
+
+The existing fetch timer also caches NOAA NDBC [latest observations](https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt) and the NOAA CPC [ENSO alert status](https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml). No new service, keys, or browser scraping are required. NDBC events have `source: ndbc`, observation `time`, `wave_height_m`, `wave_height_ft` and `high_surf`. The coastal/offshore selection is 32.5–42°N, 125–117°W; stations with missing wave height, observations older than three hours, or timestamps more than five minutes ahead are omitted. Heights are significant wave height, not breaking surf height. Above 12 ft gets an orange, larger marker; NWS surf alerts remain a separate layer.
+
+ENSO is metadata, not a geographic event: `sources.cpc.status`, `url`, `fetched_at`, `error`. Both sources use the existing 15-second timeout, response size cap, atomic output, per-source last-good retention and two-hour fetch staleness banner. A failed CPC parse retains the prior label and its original fetched time. The browser only reads `/globe/events.json`; its ENSO label marks old/missing data and its source timestamp appears with the other feeds. Old cached snapshots without either source show them unavailable until the fetcher succeeds.
+
+After updating the app/fetcher through the normal deployment, run the existing fetch service and verify `sources.ndbc.fetched_at`, `sources.cpc.fetched_at` and `sources.cpc.status` in the snapshot. The NDBC layer toggle should affect only buoy markers. Confirm the ENSO label matches the CPC source, and verify observation timestamps in buoy details. Roll back by reverting the follow-up commit; the earlier frontend ignores the additional source metadata.

@@ -1,6 +1,8 @@
 const CATS = {
   quake: { label: 'Earthquake (size = magnitude)', color: '#ffb347' },
   wave: { label: 'Surf / coastal hazard', color: '#3dd6ff' },
+  buoy: { label: 'Buoy wave height', color: '#46e0bc' },
+  buoy_high: { label: 'Buoy waves >12 ft (not a surf warning)', color: '#ff7043' },
   flood: { label: 'Flood', color: '#4fa8ff' },
   winter: { label: 'Winter storm', color: '#b07cff' },
   wind: { label: 'Wind / severe weather', color: '#e6ddff' },
@@ -8,7 +10,8 @@ const CATS = {
   heat: { label: 'Heat', color: '#ff4fd8' },
   fire: { label: 'Wildfire', color: '#ff6b4a' },
 };
-const SOURCES = { usgs: 'USGS earthquakes', nws: 'NWS CA alerts', wfigs: 'NIFC / WFIGS wildfires' };
+const SOURCES = { usgs: 'USGS earthquakes', nws: 'NWS CA alerts', wfigs: 'NIFC / WFIGS wildfires', ndbc: 'NOAA NDBC buoy waves' };
+const STATUS_SOURCES = { ...SOURCES, cpc: 'NOAA CPC ENSO' };
 const enabled = Object.fromEntries(Object.keys(SOURCES).map(k => [k, true]));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl = u => { const s = String(u || ''); return /^(https?:)?\/\//i.test(s) ? s.replace(/"/g, '%22') : '#'; };
@@ -42,13 +45,18 @@ document.getElementById('spin').onclick = () => {
 };
 
 
+function currentObservation(e) {
+  const t = Date.parse(e.time);
+  return e.source !== 'ndbc' || (Number.isFinite(t) && Date.now() - t <= 3 * 3600000 && t <= Date.now() + 300000);
+}
+
 function showFilters(events) {
   const box = document.getElementById('filters');
   box.innerHTML = '';
   Object.entries(SOURCES).forEach(([key, label]) => {
     const row = document.createElement('label');
     row.className = 'catrow';
-    row.innerHTML = `<input type="checkbox" ${enabled[key] ? 'checked' : ''}> <span>${label}</span><span class="count">${events.filter(e => e.source === key).length}</span>`;
+    row.innerHTML = `<input type="checkbox" ${enabled[key] ? 'checked' : ''}> <span>${label}</span><span class="count">${events.filter(e => e.source === key && currentObservation(e)).length}</span>`;
     row.querySelector('input').onchange = ev => {
       enabled[key] = ev.target.checked;
       refreshPins(allEvents);
@@ -61,12 +69,12 @@ function showFilters(events) {
 
 let allEvents = [];
 function refreshPins(events) {
-  const shown = events.filter(e => enabled[e.source]);
+  const shown = events.filter(e => enabled[e.source] && currentObservation(e));
   globe.pointsData(shown)
     .pointLat(d => +d.lat)
     .pointLng(d => +d.lon)
     .pointAltitude(d => 0.012)
-    .pointRadius(d => d.category === 'quake' ? Math.max(0.05, Math.min(0.65, (Number(d.magnitude) + 1) * 0.065)) : 0.12)
+    .pointRadius(d => d.category === 'quake' ? Math.max(0.05, Math.min(0.65, (Number(d.magnitude) + 1) * 0.065)) : d.category === 'buoy_high' ? 0.22 : 0.12)
     .pointColor(d => (CATS[d.category] || {}).color || '#ffffff')
     .pointLabel(d => esc((CATS[d.category] || {}).label + ': ' + d.title));
   buildEventList(shown);
@@ -119,15 +127,18 @@ document.getElementById('close').onclick = () => document.getElementById('callou
 let sourceStatus = {};
 let loadFailed = false;
 function updateFreshness() {
-  const stale = Object.keys(SOURCES).filter(key => {
+  const stale = Object.keys(STATUS_SOURCES).filter(key => {
     const t = Date.parse(sourceStatus[key]?.fetched_at);
     return !Number.isFinite(t) || Date.now() - t > 2 * 3600000 || t > Date.now() + 300000;
   });
   const banner = document.getElementById('stale');
   banner.hidden = stale.length === 0 && !loadFailed;
-  banner.textContent = loadFailed ? 'Data refresh unavailable. Last loaded reports shown; check official sources.' : stale.length ? 'Stale or unavailable data: ' + stale.map(k => SOURCES[k]).join(', ') + '. Last known reports shown; check official sources.' : '';
-  document.getElementById('source-times').textContent = Object.keys(SOURCES).map(k =>
-    SOURCES[k] + ': ' + (sourceStatus[k]?.fetched_at ? new Date(sourceStatus[k].fetched_at).toLocaleString() : 'never fetched') +
+  banner.textContent = loadFailed ? 'Data refresh unavailable. Last loaded reports shown; check official sources.' : stale.length ? 'Stale or unavailable data: ' + stale.map(k => STATUS_SOURCES[k]).join(', ') + '. Last known reports shown; check official sources.' : '';
+  const cpc = sourceStatus.cpc;
+  document.getElementById('enso-status').textContent = 'ENSO: ' + (cpc?.status || 'unavailable') +
+    (stale.includes('cpc') ? ' (stale or unavailable)' : cpc?.error ? ' (latest fetch failed)' : '');
+  document.getElementById('source-times').textContent = Object.keys(STATUS_SOURCES).map(k =>
+    STATUS_SOURCES[k] + ': ' + (sourceStatus[k]?.fetched_at ? new Date(sourceStatus[k].fetched_at).toLocaleString() : 'never fetched') +
     (sourceStatus[k]?.error ? ' (latest fetch failed)' : '')).join(' · ');
 }
 async function loadEvents() {
@@ -154,4 +165,4 @@ async function loadEvents() {
 }
 loadEvents();
 setInterval(loadEvents, 5 * 60000); // Only our JSON snapshot; no browser requests to upstream feeds.
-setInterval(updateFreshness, 60000);
+setInterval(() => { updateFreshness(); showFilters(allEvents); refreshPins(allEvents); }, 60000);

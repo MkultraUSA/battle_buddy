@@ -4,27 +4,36 @@ import argparse
 import json
 import math
 import os
+import re
 import tempfile
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 
 USER_AGENT = 'BattleBuddyGlobe/1.0 (https://battlebuddy.news; admin@libertas.mobi)'
 USGS = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/'
 NWS = 'https://api.weather.gov/alerts/active?area=CA'
 FIRE = 'https://services3.arcgis.com/T4QMspbfLg3qTGWY/ArcGIS/rest/services/WFIGS_Incident_Locations_Current/FeatureServer/0'
-SOURCES = ('usgs', 'nws', 'wfigs')
+NDBC = 'https://www.ndbc.noaa.gov/data/latest_obs/latest_obs.txt'
+CPC = 'https://www.cpc.ncep.noaa.gov/products/analysis_monitoring/enso_advisory/ensodisc.shtml'
+SOURCES = ('usgs', 'nws', 'wfigs', 'ndbc', 'cpc')
+WAVE_MAX_AGE_SECONDS = 3 * 3600
 
 
-def get_json(url):
-    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': 'application/geo+json, application/json'})
+def get_text(url, accept='text/plain, text/html'):
+    request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': accept})
     with urllib.request.urlopen(request, timeout=15) as response:
         raw = response.read(20_000_001)
     if len(raw) > 20_000_000:
         raise ValueError('Feed exceeds size limit')
-    data = json.loads(raw)
+    return raw.decode('utf-8')
+
+
+def get_json(url):
+    data = json.loads(get_text(url, 'application/geo+json, application/json'))
     if not isinstance(data, dict) or 'error' in data:
         raise ValueError('Invalid feed response')
     return data
@@ -142,8 +151,81 @@ def fires():
         offset += len(rows)
 
 
+def waves(now=None):
+    """NDBC significant wave height, not breaking surf height or an NWS warning."""
+    now = now or datetime.now(timezone.utc)
+    lines = get_text(NDBC).splitlines()
+    if not lines or not lines[0].startswith('#STN'):
+        raise ValueError('Missing NDBC header')
+    header = lines[0].lstrip('#').split()
+    required = ('STN', 'LAT', 'LON', 'YYYY', 'MM', 'DD', 'hh', 'mm', 'WVHT')
+    if not all(key in header for key in required):
+        raise ValueError('Missing NDBC columns')
+    events, parsed = {}, 0
+    for line in lines[1:]:
+        if not line.strip() or line.startswith('#'):
+            continue
+        values = line.split()
+        if len(values) != len(header):
+            raise ValueError('Incomplete NDBC row')
+        row = dict(zip(header, values))
+        lon, lat = float(row['LON']), float(row['LAT'])
+        if not location(lon, lat):
+            raise ValueError('Invalid buoy coordinates')
+        parsed += 1
+        # California coastal/offshore bounds; excludes Oregon and Baja stations.
+        if not (-125 <= lon <= -117 and 32.5 <= lat <= 42) or row['WVHT'] == 'MM':
+            continue
+        height = float(row['WVHT'])
+        if not math.isfinite(height) or not 0 <= height < 99:
+            raise ValueError('Invalid wave height')
+        observed = datetime(*(int(row[k]) for k in ('YYYY', 'MM', 'DD', 'hh', 'mm')), tzinfo=timezone.utc)
+        age = (now - observed).total_seconds()
+        if age > WAVE_MAX_AGE_SECONDS or age < -300:
+            continue
+        station = row['STN']
+        if not re.fullmatch(r'[A-Za-z0-9]{5}', station):
+            raise ValueError('Invalid station ID')
+        feet = height / 0.3048
+        event = dict(id='ndbc:' + station, source='ndbc', category='buoy_high' if feet > 12 else 'buoy',
+            lat=lat, lon=lon, wave_height_m=height, wave_height_ft=round(feet, 2), high_surf=feet > 12,
+            title=f'Buoy {station}: {feet:.1f} ft ({height:.1f} m)', time=observed.isoformat(),
+            summary='NDBC significant wave height. Highlight above 12 ft is a display threshold, not an official surf warning or breaking-wave height.',
+            url='https://www.ndbc.noaa.gov/station_page.php?station=' + station.lower())
+        if station not in events or event['time'] > events[station]['time']:
+            events[station] = event
+    if not parsed:
+        raise ValueError('Empty NDBC feed')
+    return list(events.values())
+
+
+class CPCText(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def enso():
+    parser = CPCText()
+    parser.feed(get_text(CPC))
+    text = ' '.join(' '.join(parser.parts).split())
+    match = re.search(r'ENSO Alert System Status:\s*(.+?)(?=\s*(?:Synopsis:|$))', text, re.I)
+    if not match:
+        raise ValueError('Missing ENSO alert status')
+    status = match[1].strip()
+    # Accept watches/advisories, combinations and the neutral "Not Active" label.
+    if len(status) > 120 or not re.fullmatch(r"[A-Za-zÀ-ÿ /,;()—–-]+", status):
+        raise ValueError('Invalid ENSO alert status')
+    if not re.search(r'watch|advisory|not active|inactive', status, re.I):
+        raise ValueError('Unrecognized ENSO alert status')
+    return dict(status=status, url=CPC)
+
+
 def refresh(path, loaders=None):
-    loaders = loaders or dict(usgs=earthquakes, nws=weather, wfigs=fires)
+    loaders = loaders or dict(usgs=earthquakes, nws=weather, wfigs=fires, ndbc=waves, cpc=enso)
     previous = json.loads(path.read_text()) if path.exists() else {'events': [], 'sources': {}}
     now = datetime.now(timezone.utc).isoformat()
     events, sources, successes = [], {}, 0
@@ -162,9 +244,13 @@ def refresh(path, loaders=None):
                 print(key + ': failed (' + error + '); retaining prior source data')
             else:
                 successes += 1
-                events.extend(rows)
-                sources[key] = dict(fetched_at=now, error=None, count=len(rows))
-                print(key + ': ' + str(len(rows)) + ' events')
+                if key == 'cpc':
+                    sources[key] = dict(rows, fetched_at=now, error=None)
+                    print(key + ': status cached')
+                else:
+                    events.extend(rows)
+                    sources[key] = dict(fetched_at=now, error=None, count=len(rows))
+                    print(key + ': ' + str(len(rows)) + ' events')
     if not successes:
         return False  # Keep last good bytes, including on total outage.
     payload = dict(updated=now, events=events, sources=sources, count=len(events))
