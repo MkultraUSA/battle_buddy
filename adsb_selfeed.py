@@ -23,6 +23,8 @@ priority over the file.
 """
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 
 ENV_FILE = "/opt/battlebuddy/.env"
@@ -32,9 +34,54 @@ ENV_FILE = "/opt/battlebuddy/.env"
 # evaluated at import would silently ignore it.
 _DEFAULT_INGEST_URL = "http://127.0.0.1:9001/api/adsb/ingest"
 
+# COOLDOWN. The cron fires every minute, and when api.adsb.lol rate-limits
+# this host's IP the retry traffic is what keeps the IP pinned in 429s -- the
+# 2026-11-30 prod log showed 26k consecutive 429s while the once-a-minute
+# cadence kept the quota exhausted. A state file turns the fixed cron into
+# exponential backoff: skip runs until a deadline, double the penalty per
+# consecutive 429, clear it on any success. /tmp is fine: losing the state
+# only restarts the backoff at the initial penalty.
+_DEFAULT_COOLDOWN_FILE = "/tmp/bb-adsb-cooldown"
+COOLDOWN_START_S = 120.0
+COOLDOWN_MAX_S = 1800.0
+
 
 def ingest_url() -> str:
     return os.environ.get("BB_ADSB_INGEST_URL", _DEFAULT_INGEST_URL)
+
+
+def cooldown_file() -> str:
+    return os.environ.get("BB_ADSB_COOLDOWN_FILE", _DEFAULT_COOLDOWN_FILE)
+
+
+def load_cooldown() -> tuple[float, float]:
+    """Return (deadline, penalty) from the state file, or (0, START)."""
+    try:
+        with open(cooldown_file()) as fh:
+            state = json.load(fh)
+        if isinstance(state, dict):
+            return (
+                float(state.get("deadline", 0.0) or 0.0),
+                float(state.get("penalty", COOLDOWN_START_S) or COOLDOWN_START_S),
+            )
+    except (OSError, ValueError):
+        pass
+    return 0.0, COOLDOWN_START_S
+
+
+def save_cooldown(deadline: float, penalty: float) -> None:
+    try:
+        with open(cooldown_file(), "w") as fh:
+            fh.write(json.dumps({"deadline": deadline, "penalty": penalty}))
+    except OSError:
+        pass
+
+
+def clear_cooldown() -> None:
+    try:
+        os.unlink(cooldown_file())
+    except OSError:
+        pass
 
 
 def load_env(path: str) -> None:
@@ -52,13 +99,32 @@ def load_env(path: str) -> None:
 
 def main() -> None:
     load_env(ENV_FILE)
+    now = time.time()
+    deadline, penalty = load_cooldown()
+    if now < deadline:
+        print(f"cooldown: api.adsb.lol blocked, skipping run for {deadline - now:.0f}s")
+        return
     token = os.environ.get("BB_ADSB_INGEST_TOKEN", "")
     if not token:
         raise SystemExit("no ingest token")
-    with urllib.request.urlopen(
-        "https://api.adsb.lol/v2/lat/30.2672/lon/-97.7431/dist/100", timeout=25
-    ) as resp:
-        snap = json.load(resp)
+    try:
+        with urllib.request.urlopen(
+            "https://api.adsb.lol/v2/lat/30.2672/lon/-97.7431/dist/100", timeout=25
+        ) as resp:
+            snap = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            # Consecutive failures double the penalty; a success (state
+            # cleared) restarts it at COOLDOWN_START_S.
+            new_penalty = min(
+                penalty * 2.0 if deadline else COOLDOWN_START_S, COOLDOWN_MAX_S
+            )
+            save_cooldown(now + new_penalty, new_penalty)
+            raise SystemExit(
+                f"429 from api.adsb.lol; cooling down for {new_penalty:.0f}s"
+            )
+        raise
+    clear_cooldown()
     payload = json.dumps(
         {"now": (snap.get("now") or 0) / 1000, "aircraft": snap.get("ac", [])}
     ).encode()
