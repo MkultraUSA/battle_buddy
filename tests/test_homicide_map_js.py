@@ -385,5 +385,91 @@ class HomicideMapLinkHardeningTests(unittest.TestCase):
                     )
 
 
+class HomicideHeatPluginPinTests(unittest.TestCase):
+    """The heat plugin URL must stay pinned to the last UMD build.
+
+    leaflet.heat >= 1.0 is ESM-only (no L.heatLayer global), so an unpinned
+    unpkg URL floated to 1.0.1 and the heat/both views rendered blank while
+    markers alone kept working. 0.2.0 is the last UMD build defining
+    L.heatLayer.
+    """
+
+    def test_homicide_page_pins_the_umd_heat_build(self):
+        self.assertIn(
+            "leaflet.heat@0.2.0/dist/leaflet-heat.js",
+            public.HOMICIDE_MAP_HTML,
+            "HOMICIDE_MAP_HTML: heat plugin is not pinned to the UMD 0.2.0 build",
+        )
+
+    def test_no_unpinned_heat_url_remains_on_any_public_map(self):
+        for name in ("HOMICIDE_MAP_HTML", "PUBLIC_MAP_HTML"):
+            html = getattr(public, name)
+            for line in html.splitlines():
+                # Only script URLs float on unpkg; prose mentions of the
+                # library name carry no version and must not trip this gate.
+                if "leaflet.heat/" in line and "leaflet.heat@0.2.0/" not in line:
+                    self.fail(f"{name}: unpinned leaflet.heat URL: {line.strip()}")
+
+    def test_heat_script_served_after_leaflet_core(self):
+        html = public.HOMICIDE_MAP_HTML
+        self.assertLess(
+            html.index("leaflet@1.9.4/dist/leaflet.js"),
+            html.index("leaflet-heat.js"),
+            "heat plugin must load after Leaflet core",
+        )
+
+
+# Same harness as above but WITHOUT L.heatLayer, simulating the CDN serving
+# a build (e.g. ESM-only >= 1.0 via a classic script tag) that never creates
+# the global. render() must degrade to markers instead of throwing before
+# the marker block, so 'both' still shows every incident.
+_HARNESS_JS_NO_HEAT = _HARNESS_JS.replace(
+    "  heatLayer: function () { return chainable(); },\n", ""
+).replace("sandbox.setMode('markers');", "sandbox.setMode('both');")
+
+
+def _run_homicide_js_without_heat(records: list[dict]) -> dict:
+    if not _NODE:
+        raise unittest.SkipTest("node is not installed; skipping homicides.js execution")
+    with tempfile.TemporaryDirectory() as tmp:
+        data_path = Path(tmp) / "records.json"
+        harness_path = Path(tmp) / "harness.js"
+        data_path.write_text(json.dumps(records), encoding="utf-8")
+        harness_path.write_text(_HARNESS_JS_NO_HEAT, encoding="utf-8")
+        proc = subprocess.run(
+            [_NODE, str(harness_path), str(_JS_PATH), str(data_path)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"homicides.js harness failed without heat plugin "
+            f"({proc.returncode}): {proc.stderr.strip()}"
+        )
+    return json.loads(proc.stdout)
+
+
+class HomicideHeatDegradationTests(unittest.TestCase):
+    """A missing heat plugin must degrade to markers, never to a blank map."""
+
+    def test_both_mode_still_renders_markers_without_heat_plugin(self):
+        records = [
+            {
+                "n": i,
+                "date": "2026-01-15",
+                "lat": 30.2 + i / 100,
+                "lon": -97.7,
+                "means": "SHOOTING",
+                "address": "Test St",
+                "summary": "Test incident",
+                "source": "apd",
+            }
+            for i in range(3)
+        ]
+        popups = _run_homicide_js_without_heat(records)["popups"]
+        self.assertEqual(len(popups), 3, "both mode without L.heatLayer must still render all markers")
+
+
 if __name__ == "__main__":
     unittest.main()
