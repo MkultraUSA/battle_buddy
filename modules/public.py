@@ -407,9 +407,8 @@ PUBLIC_MAP_HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Real-time Austin public safety incident map powered by Battle Buddy. Live P25 radio intelligence for the Austin metro area.">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<link rel="stylesheet" href="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0a0f1e; color: #e2e8f0; display: flex; flex-direction: column; height: 100vh; }
@@ -1116,7 +1115,11 @@ HOMICIDE_MAP_HTML = """<!DOCTYPE html>
   <title>Austin Homicide Map 2026 — Battle Buddy</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+  <!-- Pinned to 0.2.0, the last UMD build: leaflet.heat >= 1.0 is ESM-only
+       ("type": "module", exports HeatLayer) and a classic script tag never
+       creates the L.heatLayer global homicides.js calls. Unpinned, unpkg
+       floated to 1.0.1 and heat/both views rendered blank. -->
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
   <style>
     *{box-sizing:border-box;margin:0;padding:0}
     body{background:#0a0a0f;color:#e2e8f0;font-family:'Inter',system-ui,sans-serif}
@@ -1279,7 +1282,7 @@ HOMICIDE_MAP_HTML = """<!DOCTYPE html>
 
 <footer>&copy; 2026 Battle Buddy &nbsp;&middot;&nbsp; Austin Metro Public Safety Intelligence</footer>
 
-<script src="/static/js/homicides.js?v=2"></script>
+<script src="/static/js/homicides.js?v=3"></script>
 </body>
 </html>"""
 

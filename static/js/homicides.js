@@ -80,10 +80,18 @@ function render() {
   markerGroup.clearLayers();
 
   if (mode === 'heat' || mode === 'both') {
-    heatLayer = L.heatLayer(allPoints.map(p => [p.lat, p.lon, 1.0]), {
-      radius: 35, blur: 25, maxZoom: 14,
-      gradient: {0.2:'#1d4ed8', 0.4:'#7c3aed', 0.6:'#dc2626', 0.8:'#ea580c', 1.0:'#fbbf24'}
-    }).addTo(map);
+    // Guarded: if the heat plugin fails to load (e.g. the CDN serves an
+    // ESM-only build with no L.heatLayer global), an unguarded call throws
+    // here and aborts render() before markers are added — so 'both' would
+    // show nothing at all. Heat degrades; markers must still render.
+    if (typeof L.heatLayer === 'function') {
+      heatLayer = L.heatLayer(allPoints.map(p => [p.lat, p.lon, 1.0]), {
+        radius: 35, blur: 25, maxZoom: 14,
+        gradient: {0.2:'#1d4ed8', 0.4:'#7c3aed', 0.6:'#dc2626', 0.8:'#ea580c', 1.0:'#fbbf24'}
+      }).addTo(map);
+    } else if (typeof console !== 'undefined' && console.warn) {
+      console.warn('homicides.js: L.heatLayer is unavailable; heat view degraded to markers');
+    }
   }
 
   if (mode === 'markers' || mode === 'both') {
